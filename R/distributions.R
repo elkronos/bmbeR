@@ -1,13 +1,20 @@
-# Random-number generators for the distributions used in prior simulation.
-#
-# These are thin, validated wrappers around base R's r* functions. They are
-# useful for simulating from priors by hand (e.g. to plot what a prior
-# implies). For regression coefficients in rstanarm only location-scale
-# families (normal, Student-t, Cauchy, Laplace) are valid priors; the
-# discrete generators (binomial, Poisson, Bernoulli) simulate *data*, not
-# coefficient priors, and are kept for prior predictive simulation.
+# Random-number generators and their registry, kept from bmbeR 1.x. Deprecated
+# since 2.2.0 and to be removed in 3.0.0: they are thin wrappers around base R's
+# r* functions and nothing else in the package uses them.
 
-#' Simulate from common prior distributions
+deprecate_generator <- function(name, use) {
+  .Deprecated(msg = sprintf("%s() is deprecated and will be removed in bmbeR 3.0.0. Use %s instead.",
+                            name, use))
+}
+
+#' Simulate from common prior distributions (deprecated)
+#'
+#' These functions are deprecated and will be removed in bmbeR 3.0.0. Use base
+#' R instead: [stats::rnorm()], [stats::rcauchy()], [stats::runif()],
+#' [stats::rbeta()], [stats::rgamma()], [stats::rbinom()], [stats::rpois()],
+#' [stats::rlnorm()], and `mu + sigma * rt(n, df = nu)` for the
+#' location-scale Student-t. To see what the priors of a model imply, use
+#' [prior_predictive_check()].
 #'
 #' Validated random-number generators for distributions that are commonly
 #' used as priors or for prior predictive simulation. All generators take the
@@ -37,16 +44,17 @@
 #'
 #' @return A numeric vector of length `sample_size`.
 #' @examples
-#' set.seed(1)
-#' x <- student_t_prior(1e4, nu = 5, mu = 2, sigma = 0.5)
-#' mean(x) # close to 2
-#' summary(normal_prior(1000, mu = 0, sigma = 2.5))
+#' # Instead of student_t_prior(1000, nu = 5, mu = 2, sigma = 0.5):
+#' x <- 2 + 0.5 * rt(1000, df = 5)
+#' # Instead of normal_prior(1000, mu = 0, sigma = 2.5):
+#' x <- rnorm(1000, mean = 0, sd = 2.5)
 #' @name prior_generators
 NULL
 
 #' @rdname prior_generators
 #' @export
 student_t_prior <- function(sample_size, nu = 1, mu = 0, sigma = 1) {
+  deprecate_generator("student_t_prior", "mu + sigma * rt(n, df = nu)")
   validate_positive_integer(sample_size, "sample_size")
   validate_numeric(nu, "nu", positive = TRUE)
   validate_numeric(mu, "mu")
@@ -57,6 +65,7 @@ student_t_prior <- function(sample_size, nu = 1, mu = 0, sigma = 1) {
 #' @rdname prior_generators
 #' @export
 normal_prior <- function(sample_size, mu = 0, sigma = 1) {
+  deprecate_generator("normal_prior", "rnorm()")
   validate_positive_integer(sample_size, "sample_size")
   validate_numeric(mu, "mu")
   validate_numeric(sigma, "sigma", positive = TRUE)
@@ -66,6 +75,7 @@ normal_prior <- function(sample_size, mu = 0, sigma = 1) {
 #' @rdname prior_generators
 #' @export
 cauchy_prior <- function(sample_size, location = 0, scale = 1) {
+  deprecate_generator("cauchy_prior", "rcauchy()")
   validate_positive_integer(sample_size, "sample_size")
   validate_numeric(location, "location")
   validate_numeric(scale, "scale", positive = TRUE)
@@ -75,6 +85,7 @@ cauchy_prior <- function(sample_size, location = 0, scale = 1) {
 #' @rdname prior_generators
 #' @export
 uniform_prior <- function(sample_size, min = 0, max = 1) {
+  deprecate_generator("uniform_prior", "runif()")
   validate_positive_integer(sample_size, "sample_size")
   validate_numeric(min, "min")
   validate_numeric(max, "max")
@@ -85,6 +96,7 @@ uniform_prior <- function(sample_size, min = 0, max = 1) {
 #' @rdname prior_generators
 #' @export
 beta_prior <- function(sample_size, shape1 = 1, shape2 = 1) {
+  deprecate_generator("beta_prior", "rbeta()")
   validate_positive_integer(sample_size, "sample_size")
   validate_numeric(shape1, "shape1", positive = TRUE)
   validate_numeric(shape2, "shape2", positive = TRUE)
@@ -94,6 +106,7 @@ beta_prior <- function(sample_size, shape1 = 1, shape2 = 1) {
 #' @rdname prior_generators
 #' @export
 gamma_prior <- function(sample_size, shape = 1, rate = 1) {
+  deprecate_generator("gamma_prior", "rgamma()")
   validate_positive_integer(sample_size, "sample_size")
   validate_numeric(shape, "shape", positive = TRUE)
   validate_numeric(rate, "rate", positive = TRUE)
@@ -103,6 +116,7 @@ gamma_prior <- function(sample_size, shape = 1, rate = 1) {
 #' @rdname prior_generators
 #' @export
 binomial_prior <- function(sample_size, size = 1, prob = 0.5) {
+  deprecate_generator("binomial_prior", "rbinom()")
   validate_positive_integer(sample_size, "sample_size")
   validate_positive_integer(size, "size")
   validate_probability(prob, "prob")
@@ -112,6 +126,7 @@ binomial_prior <- function(sample_size, size = 1, prob = 0.5) {
 #' @rdname prior_generators
 #' @export
 poisson_prior <- function(sample_size, lambda = 1) {
+  deprecate_generator("poisson_prior", "rpois()")
   validate_positive_integer(sample_size, "sample_size")
   validate_numeric(lambda, "lambda", positive = TRUE)
   rpois(sample_size, lambda)
@@ -120,6 +135,7 @@ poisson_prior <- function(sample_size, lambda = 1) {
 #' @rdname prior_generators
 #' @export
 lognormal_prior <- function(sample_size, meanlog = 0, sdlog = 1) {
+  deprecate_generator("lognormal_prior", "rlnorm()")
   validate_positive_integer(sample_size, "sample_size")
   validate_numeric(meanlog, "meanlog")
   validate_numeric(sdlog, "sdlog", positive = TRUE)
@@ -129,6 +145,7 @@ lognormal_prior <- function(sample_size, meanlog = 0, sdlog = 1) {
 #' @rdname prior_generators
 #' @export
 bernoulli_prior <- function(sample_size, prob = 0.5) {
+  deprecate_generator("bernoulli_prior", "rbinom(n, 1, prob)")
   validate_positive_integer(sample_size, "sample_size")
   validate_probability(prob, "prob")
   rbinom(sample_size, 1L, prob)
@@ -138,7 +155,10 @@ bernoulli_prior <- function(sample_size, prob = 0.5) {
 # Registry of generators
 # =============================================================================
 
-#' Registry of prior generators
+#' Registry of prior generators (deprecated)
+#'
+#' These lists are deprecated and will be removed in bmbeR 3.0.0, together with
+#' the functions they contain.
 #'
 #' `original_distributions` is the built-in, named list of generator
 #' functions (see [prior_generators]). `distributions` is an alias kept for
@@ -167,7 +187,10 @@ original_distributions <- list(
 #' @export
 distributions <- original_distributions
 
-#' Manage and draw from a registry of prior generators
+#' Manage and draw from a registry of prior generators (deprecated)
+#'
+#' These functions are deprecated and will be removed in bmbeR 3.0.0. Call the
+#' random-number functions directly, or keep your own in a named list.
 #'
 #' `add_distribution()` returns a copy of a registry with a new generator
 #' added; `reset_distributions()` returns the built-in registry;
@@ -188,12 +211,12 @@ distributions <- original_distributions
 #' @return `add_distribution()` and `reset_distributions()` return a named
 #'   list of functions; `get_prior_distribution()` returns the draws.
 #' @examples
-#' my_dists <- add_distribution(original_distributions, "exponential",
-#'                              function(sample_size, rate = 1) rexp(sample_size, rate))
-#' get_prior_distribution("exponential", list(sample_size = 5, rate = 2),
-#'                        distributions = my_dists)
+#' # Instead of a registry, use an ordinary list of functions:
+#' my_dists <- list(normal = rnorm, exponential = rexp)
+#' my_dists$exponential(5, rate = 2)
 #' @export
 add_distribution <- function(distributions, name, func) {
+  deprecate_generator("add_distribution", "a named list of functions")
   if (!is.list(distributions)) {
     stop("`distributions` must be a named list of generator functions.", call. = FALSE)
   }
@@ -213,6 +236,7 @@ add_distribution <- function(distributions, name, func) {
 #' @rdname add_distribution
 #' @export
 reset_distributions <- function() {
+  deprecate_generator("reset_distributions", "a named list of functions")
   original_distributions
 }
 
@@ -220,6 +244,7 @@ reset_distributions <- function() {
 #' @export
 get_prior_distribution <- function(dist_type, params,
                                    distributions = original_distributions) {
+  deprecate_generator("get_prior_distribution", "the random-number function itself")
   if (!is.character(dist_type) || length(dist_type) != 1L) {
     stop("`dist_type` must be a single string.", call. = FALSE)
   }
@@ -229,5 +254,6 @@ get_prior_distribution <- function(dist_type, params,
          call. = FALSE)
   }
   if (!is.list(params)) stop("`params` must be a named list.", call. = FALSE)
-  do.call(distributions[[dist_type]], params)
+  # The built-in generators are deprecated too; one warning is enough.
+  suppressWarnings(do.call(distributions[[dist_type]], params), classes = "deprecatedWarning")
 }

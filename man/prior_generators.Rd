@@ -12,7 +12,7 @@
 \alias{poisson_prior}
 \alias{lognormal_prior}
 \alias{bernoulli_prior}
-\title{Simulate from common prior distributions}
+\title{Simulate from common prior distributions (deprecated)}
 \usage{
 student_t_prior(sample_size, nu = 1, mu = 0, sigma = 1)
 
@@ -59,11 +59,18 @@ bernoulli_prior(sample_size, prob = 0.5)
 A numeric vector of length \code{sample_size}.
 }
 \description{
+These functions are deprecated and will be removed in bmbeR 3.0.0. Use base
+R instead: \code{\link[stats:Normal]{stats::rnorm()}}, \code{\link[stats:Cauchy]{stats::rcauchy()}}, \code{\link[stats:Uniform]{stats::runif()}},
+\code{\link[stats:Beta]{stats::rbeta()}}, \code{\link[stats:GammaDist]{stats::rgamma()}}, \code{\link[stats:Binomial]{stats::rbinom()}}, \code{\link[stats:Poisson]{stats::rpois()}},
+\code{\link[stats:Lognormal]{stats::rlnorm()}}, and \code{mu + sigma * rt(n, df = nu)} for the
+location-scale Student-t. To see what the priors of a model imply, use
+\code{\link[=prior_predictive_check]{prior_predictive_check()}}.
+}
+\details{
 Validated random-number generators for distributions that are commonly
 used as priors or for prior predictive simulation. All generators take the
 number of draws as their first argument, \code{sample_size}.
-}
-\details{
+
 \code{student_t_prior()} draws from the \emph{location-scale} Student-t
 distribution, \code{mu + sigma * T} with \code{T ~ t(nu)}, which is the distribution
 that \code{\link[rstanarm:priors]{rstanarm::student_t()}} places on a coefficient. Versions of bmbeR
@@ -76,8 +83,8 @@ which are continuous and unbounded, but they are handy when simulating
 outcomes by hand.
 }
 \examples{
-set.seed(1)
-x <- student_t_prior(1e4, nu = 5, mu = 2, sigma = 0.5)
-mean(x) # close to 2
-summary(normal_prior(1000, mu = 0, sigma = 2.5))
+# Instead of student_t_prior(1000, nu = 5, mu = 2, sigma = 0.5):
+x <- 2 + 0.5 * rt(1000, df = 5)
+# Instead of normal_prior(1000, mu = 0, sigma = 2.5):
+x <- rnorm(1000, mean = 0, sd = 2.5)
 }

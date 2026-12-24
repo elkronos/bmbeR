@@ -93,6 +93,14 @@
 #' Student-t, Cauchy, Laplace, flat or exponential priors, fitted without
 #' `QR = TRUE`.
 #'
+#' **Derived quantities.** Conclusions often rest on a contrast, a sum of
+#' coefficients or a prediction rather than on a single coefficient. A prior can
+#' matter for each coefficient but not for the quantity, e.g. when predictors
+#' are correlated. Use `quantities` to compute the same sensitivities for any
+#' function of the parameters. These have no prior of their own, so
+#' `contraction` and `conflict_z` are `NA` and conflict is not assessed; check
+#' it on the parameters.
+#'
 #' **Multilevel models.** For [rstanarm::stan_glmer()] fits, the priors on
 #' the intercept, the regression coefficients and the auxiliary parameter
 #' are power-scaled and reported. The group-level covariance prior
@@ -110,7 +118,14 @@
 #'   the posterior precision in a normal model.
 #' @param z_threshold Absolute `conflict_z` at or above which an influential
 #'   prior is diagnosed as conflicting with the data.
-#' @param pars Parameters to report (default: all).
+#' @param pars Parameters to report (default: all, or none when `quantities`
+#'   is given).
+#' @param quantities Optional function that computes derived quantities from
+#'   the posterior draws. It receives a data frame with one row per draw and one
+#'   column per parameter, named as in `as.matrix(fit)` (so `(Intercept)` is the
+#'   ordinary intercept, not the one at the predictor means), and must return a
+#'   data frame or matrix with named columns and one row per draw, in the same
+#'   order.
 #' @param scale_priors Parameters whose priors are power-scaled (default:
 #'   all). Use this to isolate one prior, e.g. `scale_priors = "sigma"`.
 #'
@@ -118,7 +133,8 @@
 #'   `summary` (one row per parameter), `perturbation` (one row per
 #'   component, alpha and parameter, with Pareto \eqn{\hat{k}}), `priors`
 #'   (the priors used, after autoscaling), `conflict_method` (for each
-#'   parameter, `"direct"` or `"approximate"`; see Details), and settings. Has `print()` and
+#'   parameter, `"direct"` or `"approximate"`, and `"none"` for derived
+#'   quantities; see Details), and settings. Has `print()` and
 #'   `plot()` methods.
 #' @references
 #' Kallioinen, N., Paananen, T., Bürkner, P.-C., & Vehtari, A. (2023).
@@ -152,10 +168,18 @@
 #' ps <- prior_sensitivity(fit)
 #' ps
 #' plot(ps)
+#'
+#' # Sensitivity of quantities of interest: the effect of 10 IQ points and the
+#' # expected score at an IQ of 120
+#' prior_sensitivity(fit, quantities = function(d) data.frame(
+#'   effect_10 = 10 * d$mom_iq,
+#'   score_120 = d$`(Intercept)` + 120 * d$mom_iq
+#' ))
 #' }
 #' @export
 prior_sensitivity <- function(fit, alpha = c(0.8, 1.25), threshold = 0.05,
-                              z_threshold = 2, pars = NULL, scale_priors = NULL) {
+                              z_threshold = 2, pars = NULL, scale_priors = NULL,
+                              quantities = NULL) {
   check_stanreg(fit, glm_only = TRUE)
   check_has_posterior(fit)
   validate_numeric(alpha, "alpha", positive = TRUE, allow_vector = TRUE)
@@ -173,18 +197,30 @@ prior_sensitivity <- function(fit, alpha = c(0.8, 1.25), threshold = 0.05,
   }
   log_prior <- rowSums(ld[, scale_priors, drop = FALSE])
   log_lik <- rowSums(posterior_log_lik(fit))
-  pars <- pars %||% priors$variable
+  derived <- if (!is.null(quantities)) derived_quantities(fit, quantities)
+  pars <- pars %||% (if (is.null(derived)) priors$variable else character())
+  clash <- intersect(colnames(derived), pars)
+  if (length(clash) > 0L) {
+    stop(sprintf("Give these quantities names that differ from the parameters in `pars`: %s.",
+                 paste(clash, collapse = ", ")), call. = FALSE)
+  }
 
-  res <- power_scaling_core(theta[, pars, drop = FALSE], log_prior, log_lik,
+  res <- power_scaling_core(cbind(theta[, pars, drop = FALSE], derived), log_prior, log_lik,
                             alpha = alpha, threshold = threshold,
                             z_threshold = z_threshold)
   # Where possible, replace the approximate conflict_z by the direct one.
-  z <- direct_conflict_z(fit, priors)[pars]
-  direct <- !is.na(z) & pars %in% scale_priors
+  shown <- c(pars, colnames(derived))
+  z <- direct_conflict_z(fit, priors)[shown]
+  z[shown %in% colnames(derived)] <- NA
+  direct <- !is.na(z) & shown %in% scale_priors
+  # The approximation is unstable for derived quantities.
+  res$summary$conflict_z[shown %in% colnames(derived)] <- NA_real_
   res$summary$conflict_z[direct] <- z[direct]
   res$summary$diagnosis <- diagnose_sensitivity(res$summary, threshold, z_threshold, direct)
-  res$conflict_method <- setNames(ifelse(direct, "direct", "approximate"), pars)
-  psd <- prior_sd(priors)[match(pars, priors$variable)]
+  res$conflict_method <- setNames(ifelse(direct, "direct", "approximate"), shown)
+  res$conflict_method[colnames(derived)] <- "none"
+  psd <- prior_sd(priors)[match(shown, priors$variable)]
+  psd[shown %in% colnames(derived)] <- NA_real_
   res$summary$contraction <- ifelse(is.finite(psd), 1 - res$summary$sd^2 / psd^2, NA_real_)
   res$summary <- res$summary[, c("variable", "mean", "sd", "contraction",
                                  "prior_mean_sens", "prior_sd_sens",
@@ -196,6 +232,35 @@ prior_sensitivity <- function(fit, alpha = c(0.8, 1.25), threshold = 0.05,
                         intercept_label = if ("(Intercept)" %in% pars) intercept_label(stats::family(fit)),
                         group_level = !fit$stan_function %in% c("stan_glm", "stan_glm.nb"))),
             class = "bmb_prior_sensitivity")
+}
+
+# Evaluates the user's `quantities` function on the posterior draws and returns
+# a draws x quantities matrix.
+derived_quantities <- function(fit, quantities) {
+  if (!is.function(quantities)) {
+    stop("`quantities` must be a function of the posterior draws, e.g. ",
+         "function(d) data.frame(total = d$x1 + d$x2).", call. = FALSE)
+  }
+  draws <- as.matrix(fit)
+  out <- quantities(as.data.frame(draws, optional = TRUE))
+  if (!is.data.frame(out) && !is.matrix(out)) {
+    stop("`quantities` must return a data frame or a matrix with named columns.", call. = FALSE)
+  }
+  out <- as.matrix(out)
+  nms <- colnames(out)
+  if (ncol(out) == 0L || is.null(nms) || anyNA(nms) || any(!nzchar(nms)) || anyDuplicated(nms)) {
+    stop("The columns returned by `quantities` must have unique names.", call. = FALSE)
+  }
+  if (nrow(out) != nrow(draws)) {
+    stop(sprintf("`quantities` must return one row per posterior draw (%d), not %d.",
+                 nrow(draws), nrow(out)), call. = FALSE)
+  }
+  if (is.logical(out)) out <- out + 0
+  if (!is.numeric(out) || any(!is.finite(out))) {
+    stop("`quantities` must return finite numbers.", call. = FALSE)
+  }
+  rownames(out) <- NULL
+  out
 }
 
 # Core computation on draws, separated from Stan objects for testing.
@@ -373,8 +438,11 @@ print.bmb_prior_sensitivity <- function(x, digits = 3, ...) {
                          "compare prior and posterior with plot_prior_posterior().\n"),
                   paste(unsure, collapse = ", ")))
     }
+    if (any(x$conflict_method == "none")) {
+      cat("Prior-data conflict is not assessed for derived quantities; check the parameters.\n")
+    }
   } else {
-    cat("\nNo parameter is sensitive to the prior at this threshold.\n")
+    cat(sprintf("\nNo %s is sensitive to the prior at this threshold.\n", sensitivity_noun(x)))
   }
   p <- x$perturbation
   cat("\nFinite perturbations: posterior mean shift, in posterior SDs, when the prior or\nlikelihood is raised to the power alpha (* = unreliable importance sampling;\nrefit with sensitivity_analysis() instead):\n")
@@ -392,6 +460,12 @@ print.bmb_prior_sensitivity <- function(x, digits = 3, ...) {
     cat("Group-level (decov) priors are held fixed; only population-level priors are power-scaled.\n")
   }
   invisible(x)
+}
+
+# What the rows of a prior_sensitivity() result are.
+sensitivity_noun <- function(x) {
+  derived <- x$conflict_method == "none"
+  if (all(derived)) "derived quantity" else if (any(derived)) "parameter or derived quantity" else "parameter"
 }
 
 print_perturbation_table <- function(p) {

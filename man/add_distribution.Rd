@@ -4,7 +4,7 @@
 \alias{add_distribution}
 \alias{reset_distributions}
 \alias{get_prior_distribution}
-\title{Manage and draw from a registry of prior generators}
+\title{Manage and draw from a registry of prior generators (deprecated)}
 \usage{
 add_distribution(distributions, name, func)
 
@@ -34,18 +34,20 @@ including \code{sample_size}.}
 list of functions; \code{get_prior_distribution()} returns the draws.
 }
 \description{
+These functions are deprecated and will be removed in bmbeR 3.0.0. Call the
+random-number functions directly, or keep your own in a named list.
+}
+\details{
 \code{add_distribution()} returns a copy of a registry with a new generator
 added; \code{reset_distributions()} returns the built-in registry;
 \code{get_prior_distribution()} draws from a named generator in a registry.
-}
-\details{
+
 The registry is an ordinary list, so these functions have no side effects:
 keep the list returned by \code{add_distribution()} and pass it to
 \code{get_prior_distribution()} via its \code{distributions} argument.
 }
 \examples{
-my_dists <- add_distribution(original_distributions, "exponential",
-                             function(sample_size, rate = 1) rexp(sample_size, rate))
-get_prior_distribution("exponential", list(sample_size = 5, rate = 2),
-                       distributions = my_dists)
+# Instead of a registry, use an ordinary list of functions:
+my_dists <- list(normal = rnorm, exponential = rexp)
+my_dists$exponential(5, rate = 2)
 }

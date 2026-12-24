@@ -10,7 +10,8 @@ prior_sensitivity(
   threshold = 0.05,
   z_threshold = 2,
   pars = NULL,
-  scale_priors = NULL
+  scale_priors = NULL,
+  quantities = NULL
 )
 }
 \arguments{
@@ -28,17 +29,26 @@ the posterior precision in a normal model.}
 \item{z_threshold}{Absolute \code{conflict_z} at or above which an influential
 prior is diagnosed as conflicting with the data.}
 
-\item{pars}{Parameters to report (default: all).}
+\item{pars}{Parameters to report (default: all, or none when \code{quantities}
+is given).}
 
 \item{scale_priors}{Parameters whose priors are power-scaled (default:
 all). Use this to isolate one prior, e.g. \code{scale_priors = "sigma"}.}
+
+\item{quantities}{Optional function that computes derived quantities from
+the posterior draws. It receives a data frame with one row per draw and one
+column per parameter, named as in \code{as.matrix(fit)} (so \code{(Intercept)} is the
+ordinary intercept, not the one at the predictor means), and must return a
+data frame or matrix with named columns and one row per draw, in the same
+order.}
 }
 \value{
 An object of class \code{bmb_prior_sensitivity} with elements
 \code{summary} (one row per parameter), \code{perturbation} (one row per
 component, alpha and parameter, with Pareto \eqn{\hat{k}}), \code{priors}
 (the priors used, after autoscaling), \code{conflict_method} (for each
-parameter, \code{"direct"} or \code{"approximate"}; see Details), and settings. Has \code{print()} and
+parameter, \code{"direct"} or \code{"approximate"}, and \code{"none"} for derived
+quantities; see Details), and settings. Has \code{print()} and
 \code{plot()} methods.
 }
 \description{
@@ -129,6 +139,14 @@ linear predictor instead, because the prior is placed there. Supported: models f
 Student-t, Cauchy, Laplace, flat or exponential priors, fitted without
 \code{QR = TRUE}.
 
+\strong{Derived quantities.} Conclusions often rest on a contrast, a sum of
+coefficients or a prediction rather than on a single coefficient. A prior can
+matter for each coefficient but not for the quantity, e.g. when predictors
+are correlated. Use \code{quantities} to compute the same sensitivities for any
+function of the parameters. These have no prior of their own, so
+\code{contraction} and \code{conflict_z} are \code{NA} and conflict is not assessed; check
+it on the parameters.
+
 \strong{Multilevel models.} For \code{\link[rstanarm:stan_glmer]{rstanarm::stan_glmer()}} fits, the priors on
 the intercept, the regression coefficients and the auxiliary parameter
 are power-scaled and reported. The group-level covariance prior
@@ -145,6 +163,13 @@ fit <- rstanarm::stan_glm(kid_score ~ mom_iq, data = kidiq,
 ps <- prior_sensitivity(fit)
 ps
 plot(ps)
+
+# Sensitivity of quantities of interest: the effect of 10 IQ points and the
+# expected score at an IQ of 120
+prior_sensitivity(fit, quantities = function(d) data.frame(
+  effect_10 = 10 * d$mom_iq,
+  score_120 = d$`(Intercept)` + 120 * d$mom_iq
+))
 }
 }
 \references{

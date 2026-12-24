@@ -229,7 +229,7 @@ workflow_report <- function(fit, prior_check = NULL, sensitivity = NULL,
     serious <- d$variable[d$diagnosis %in% c("prior-data conflict", "weak likelihood")]
     info <- d$variable[d$diagnosis == "informative prior"]
     detail <- if (length(serious) + length(info) == 0L) {
-      "Power-scaling: no parameter is sensitive to the prior."
+      sprintf("Power-scaling: no %s is sensitive to the prior.", sensitivity_noun(sensitivity))
     } else {
       paste0("Power-scaling: ", paste(sprintf("%s (%s)", d$variable[d$diagnosis != "-"],
                                              d$diagnosis[d$diagnosis != "-"]), collapse = "; "))

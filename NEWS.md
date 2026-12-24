@@ -1,3 +1,21 @@
+# bmbeR 2.2.0
+
+* `prior_sensitivity()` gains `quantities`, a function of the posterior draws,
+  to measure how much contrasts, sums of coefficients or predictions depend on
+  the prior.
+
+## Deprecated
+
+* The random-number generators (`normal_prior()`, `student_t_prior()`,
+  `cauchy_prior()`, `uniform_prior()`, `beta_prior()`, `gamma_prior()`,
+  `binomial_prior()`, `poisson_prior()`, `lognormal_prior()` and
+  `bernoulli_prior()`) and their registry (`add_distribution()`,
+  `reset_distributions()`, `get_prior_distribution()`,
+  `original_distributions` and `distributions`). The functions still work, with
+  a warning that names the replacement, and will be removed in 3.0.0. They only
+  wrap base R functions such as `rnorm()`, and nothing else in the package uses
+  them.
+
 # bmbeR 2.1.2
 
 ## Wrong results

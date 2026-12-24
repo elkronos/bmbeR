@@ -49,7 +49,8 @@ test_that("legacy exponential priors given by scale keep the scale", {
 })
 
 test_that("add_distribution rejects a missing name", {
-  expect_error(add_distribution(original_distributions, NA_character_, rnorm), "non-empty string")
+  expect_error(suppressWarnings(add_distribution(original_distributions, NA_character_, rnorm)),
+               "non-empty string")
 })
 
 test_that("a single configuration is not mistaken for a list of configurations", {
