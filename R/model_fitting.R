@@ -75,7 +75,7 @@
 #'   kidiq, kid_score ~ mom_iq + mom_hs,
 #'   prior_config = prior_config(
 #'     intercept = prior_spec("normal", location = 80, scale = 20),
-#'     slope     = prior_spec("normal", location = 0, scale = c(1, 10))
+#'     slope     = prior_spec("normal", location = 0, scale = c(mom_iq = 1, mom_hs = 10))
 #'   ),
 #'   chains = 4, iter = 1000, refresh = 0
 #' )
@@ -162,11 +162,14 @@ run_stan_glm <- function(data, formula, family, cfg, chains, iter, seed,
   fit
 }
 
-# Checks that a prior configuration fits the model's coefficients and, for
+# Checks that a prior configuration fits the model's coefficients, puts values
+# named by coefficient in the model's order and, for
 # data-informed priors, re-expresses the intercept prior at the predictor
 # means of the rows being fitted (rstanarm places the intercept prior there).
 prepare_prior_config <- function(cfg, formula, data,
                                  design = model_design(formula, data)) {
+  slope <- match_prior_names(cfg$slope, setdiff(colnames(design$X), "(Intercept)"))
+  if (!is.null(slope)) cfg$slope <- slope
   check_prior_terms(cfg, formula, data, design)
   recentre_intercept_prior(cfg, design$X)
 }

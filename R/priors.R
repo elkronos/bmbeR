@@ -25,11 +25,20 @@ allowed_types <- list(
 #' scales from substantive knowledge, or use [empirical_bayes_priors()]. See
 #' Gelman et al. (2008) and `vignette("bmbeR")`.
 #'
+#' @section One value per coefficient:
+#' For slopes, name the values to say which coefficient each belongs to, e.g.
+#' `scale = c(mom_hs = 10, mom_iq = 1)`. Names are matched to the model's
+#' coefficients (the columns of the design matrix, so `groupb` rather than
+#' `group` for a factor) when the model is fitted: the order does not matter,
+#' and unknown or missing coefficients are an error. Values without names are
+#' used in the order of the coefficients. Use `unname()` if a vector carries
+#' names that are not coefficient names.
+#'
 #' @param type One of `"normal"`, `"student_t"`, `"cauchy"`, `"laplace"`
 #'   (coefficients only), `"exponential"` (auxiliary parameter only) or
 #'   `"flat"` (an improper uniform prior).
 #' @param location Prior location. For slopes, either a single value or one
-#'   value per coefficient. Ignored for `"exponential"` and `"flat"`.
+#'   value per coefficient, optionally named (see below). Ignored for `"exponential"` and `"flat"`.
 #' @param scale Prior scale (positive). For slopes, a single value or one per
 #'   coefficient.
 #' @param df Degrees of freedom for `"student_t"`: a single value or, for
@@ -68,8 +77,10 @@ prior_spec <- function(type = c("normal", "student_t", "cauchy", "laplace",
       stop("`location` and `scale` must have the same length (or length 1).",
            call. = FALSE)
     }
-    spec$location <- unname(location)
-    spec$scale <- unname(scale)
+    check_value_names(location, "location")
+    check_value_names(scale, "scale")
+    spec$location <- location
+    spec$scale <- scale
     if (type == "student_t") {
       validate_numeric(df, "df", positive = TRUE, allow_vector = TRUE)
       k <- max(length(location), length(scale))
@@ -77,7 +88,8 @@ prior_spec <- function(type = c("normal", "student_t", "cauchy", "laplace",
         stop("`df` must have length 1 or the same length as `location` and `scale`.",
              call. = FALSE)
       }
-      spec$df <- unname(df)
+      check_value_names(df, "df")
+      spec$df <- df
     }
   } else if (type == "exponential") {
     validate_numeric(rate, "rate", positive = TRUE)
@@ -86,15 +98,53 @@ prior_spec <- function(type = c("normal", "student_t", "cauchy", "laplace",
   structure(spec, class = "bmb_prior")
 }
 
+# Names of prior values identify coefficients, so they must be complete and
+# unique.
+check_value_names <- function(x, arg) {
+  nms <- names(x)
+  if (is.null(nms)) return(invisible(TRUE))
+  if (anyNA(nms) || any(!nzchar(nms))) {
+    stop(sprintf("Name either all values of `%s` or none.", arg), call. = FALSE)
+  }
+  if (anyDuplicated(nms)) {
+    stop(sprintf("`%s` has more than one value named '%s'.", arg, nms[anyDuplicated(nms)]),
+         call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
+# Puts named slope values in the order of the model's coefficients. The names
+# are kept, so matching again changes nothing.
+match_prior_names <- function(spec, coefs) {
+  if (is.null(spec)) return(NULL)
+  for (arg in c("location", "scale", "df")) {
+    nms <- names(spec[[arg]])
+    if (is.null(nms)) next
+    unknown <- setdiff(nms, coefs)
+    absent <- setdiff(coefs, nms)
+    if (length(unknown) + length(absent) > 0L) {
+      stop(sprintf("The names of the slope prior's `%s` do not match the model's coefficients.%s%s Coefficients: %s. Use unname() to give values in this order instead.",
+                   arg,
+                   if (length(unknown) > 0L) sprintf(" Unknown: %s.", paste(unknown, collapse = ", ")) else "",
+                   if (length(absent) > 0L) sprintf(" No value for: %s.", paste(absent, collapse = ", ")) else "",
+                   paste(coefs, collapse = ", ")), call. = FALSE)
+    }
+    spec[[arg]] <- spec[[arg]][coefs]
+  }
+  spec
+}
+
 #' @export
 format.bmb_prior <- function(x, digits = 3, ...) {
   f <- function(v) {
+    txt <- as.character(signif(v, digits))
+    if (!is.null(names(v))) txt <- paste(names(v), "=", txt)
     if (length(v) > 4L) {
-      paste0("[", paste(signif(utils::head(v, 3L), digits), collapse = ", "), ", ...]")
-    } else if (length(v) > 1L) {
-      paste0("[", paste(signif(v, digits), collapse = ", "), "]")
+      paste0("[", paste(utils::head(txt, 3L), collapse = ", "), ", ...]")
+    } else if (length(v) > 1L || !is.null(names(v))) {
+      paste0("[", paste(txt, collapse = ", "), "]")
     } else {
-      as.character(signif(v, digits))
+      txt
     }
   }
   args <- switch(x$type,
@@ -148,7 +198,7 @@ print.bmb_prior <- function(x, ...) {
 #' @examples
 #' prior_config(
 #'   intercept = prior_spec("normal", location = 80, scale = 20),
-#'   slope     = prior_spec("normal", location = 0, scale = c(1, 10))
+#'   slope     = prior_spec("normal", location = 0, scale = c(mom_iq = 1, mom_hs = 10))
 #' )
 #' @export
 prior_config <- function(intercept = NULL, slope = NULL, aux = NULL) {
@@ -214,6 +264,10 @@ as_prior_spec <- function(x, role = c("intercept", "slope", "aux")) {
     stop(sprintf("The %s prior must have a single location and scale (and df).", role),
          call. = FALSE)
   }
+  if (role != "slope") {
+    # A single value; names such as those from quantile() mean nothing here.
+    for (arg in c("location", "scale", "df")) spec[arg] <- list(unname(spec[[arg]]))
+  }
   spec
 }
 
@@ -245,6 +299,8 @@ as_prior_config <- function(x) {
 
 # Translate a bmb_prior into the corresponding rstanarm prior object.
 to_rstanarm_prior <- function(spec) {
+  # rstanarm uses values by position; match_prior_names() has ordered them.
+  for (arg in c("location", "scale", "df")) spec[arg] <- list(unname(spec[[arg]]))
   switch(spec$type,
     normal      = rstanarm::normal(spec$location, spec$scale, autoscale = spec$autoscale),
     student_t   = rstanarm::student_t(spec$df, spec$location, spec$scale, autoscale = spec$autoscale),
@@ -264,7 +320,8 @@ to_rstanarm_prior <- function(spec) {
 #'
 #' @param intercept_config,slope_config,aux_config Priors for the intercept,
 #'   the coefficients and the auxiliary parameter, in any format accepted by
-#'   [prior_config()].
+#'   [prior_config()]. Values named by coefficient are not accepted here,
+#'   because they can only be matched when the model is known.
 #'
 #' @return A named list suitable for `do.call(rstanarm::stan_glm, ...)`.
 #' @examples
@@ -274,6 +331,11 @@ build_stanarm_priors <- function(intercept_config = NULL, slope_config = NULL,
                                  aux_config = NULL) {
   cfg <- prior_config(intercept = intercept_config, slope = slope_config,
                       aux = aux_config)
+  if (!is.null(unlist(lapply(cfg$slope[c("location", "scale", "df")], names)))) {
+    stop("build_stanarm_priors() does not know the model, so it cannot match named values to ",
+         "coefficients. Give the values in the order of the coefficients, without names.",
+         call. = FALSE)
+  }
   prior_args_from_config(cfg)
 }
 

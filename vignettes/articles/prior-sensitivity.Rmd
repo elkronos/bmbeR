@@ -64,20 +64,25 @@ precision contributed by the prior. Then
 | `conflict_z` | \((m_0-\bar y)/\sqrt{s_0^2+s^2}\) | prior-data conflict (Box, 1980) |
 | `contraction` | \(1 - \sigma^2/\mathrm{Var}_{prior}\) | how much the data updated the prior (Schad et al., 2021) |
 
-`conflict_z` is computed as
-`prior_mean_sens / (2 * sqrt(prior_sd_sens * lik_sd_sens))`, which is exactly
-the classic prior predictive z-score in the normal case. That separates a
-prior that is *informative but compatible* with the data from one that
-*conflicts* with them, which a single sensitivity number cannot do.
+`conflict_z` separates a prior that is *informative but compatible* with the
+data from one that *conflicts* with them, which a single sensitivity number
+cannot do. For `stan_glm()` coefficients with a normal prior it is computed
+directly from the formula in the table, with the maximum-likelihood estimate
+and its standard error as \(\bar y\) and \(s\). Elsewhere (other prior types,
+`sigma`, multilevel and negative binomial models) it is approximated by
+`prior_mean_sens / (2 * sqrt(prior_sd_sens * lik_sd_sens))`, which equals the
+same z-score in the normal case. The approximation can miss a conflict in small
+samples, because the residual SD can grow to absorb the disagreement;
+`conflict_method` in the result says which version each parameter has.
 
 ### Diagnoses
 
 | Diagnosis | Condition | What to do |
 |---|---|---|
 | `-` | prior influence < `threshold` | Nothing: the data dominate. |
-| `weak likelihood` | prior influential, `|lik_sd_sens|` < `threshold` | The data say little about this parameter; the prior must be defensible, or collect more data. |
-| `prior-data conflict` | prior influential, likelihood informative, `|conflict_z|` ≥ 2 | Prior and data disagree: revisit the prior (or the model), or use heavier tails. |
-| `informative prior` | prior influential, likelihood informative, `|conflict_z|` < 2 | Fine if the prior is justified; report it. |
+| `prior-data conflict` | prior influential, `|conflict_z|` ≥ 2 (and likelihood informative, if approximate) | Prior and data disagree: revisit the prior (or the model), or use heavier tails. |
+| `weak likelihood` | prior influential, no conflict detected, `|lik_sd_sens|` < `threshold` | The data say little about this parameter; the prior must be defensible, or collect more data. |
+| `informative prior` | prior influential, likelihood informative, no conflict detected | Fine if the prior is justified; report it. |
 
 The default `threshold = 0.05` corresponds to the prior contributing about 10%
 of the posterior precision in the normal model.

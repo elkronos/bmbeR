@@ -39,7 +39,7 @@ test  <- kidiq[335:434, ]
 # 1. Specify priors in the units of the data
 priors <- prior_config(
   intercept = prior_spec("normal", location = 100, scale = 20),   # at predictor means
-  slope     = prior_spec("normal", location = 0, scale = c(1, 10)),
+  slope     = prior_spec("normal", location = 0, scale = c(mom_iq = 1, mom_hs = 10)),
   aux       = prior_spec("exponential", rate = 1 / 15)
 )
 
@@ -88,8 +88,9 @@ hand:
   diagnostics work on `stan_glm()` and `stan_glmer()` fits.
   `as_priorsense_draws()` passes them to priorsense.
 * **A diagnosis that separates informative from conflicting priors.** The
-  `conflict_z` statistic equals the prior predictive z-score of Box (1980)
-  in the normal model.
+  `conflict_z` statistic is the prior predictive z-score of Box (1980),
+  computed directly for `stan_glm()` coefficients with normal priors and
+  approximated for other parameters.
 * **Data-informed priors that don't count the data twice.** Centring a tight
   prior on estimates from the same data drops the coverage of nominal 95%
   intervals to about 83%. Unit-information priors leave it where the

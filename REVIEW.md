@@ -198,8 +198,9 @@ These are deliberate scope limits or open questions, not known bugs:
   look like "weak likelihood" rather than "conflict" (the *Choosing priors*
   article shows one); the prior predictive check is the global safeguard.
 * **Normal-model interpretations.** The interpretations of the sensitivities
-  and of `conflict_z` are exact for a normal posterior and approximate
-  otherwise.
+  are exact for a normal posterior and approximate otherwise. So is
+  `conflict_z`, except for `stan_glm()` coefficients with normal priors, where
+  it is computed directly since 2.1.2.
 * **Independent priors.** rstanarm's priors on the coefficients are
   independent, so priors from `empirical_bayes_priors()` do not carry the
   correlations between the estimates.

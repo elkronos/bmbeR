@@ -19,7 +19,7 @@ prior_spec(
 \code{"flat"} (an improper uniform prior).}
 
 \item{location}{Prior location. For slopes, either a single value or one
-value per coefficient. Ignored for \code{"exponential"} and \code{"flat"}.}
+value per coefficient, optionally named (see below). Ignored for \code{"exponential"} and \code{"flat"}.}
 
 \item{scale}{Prior scale (positive). For slopes, a single value or one per
 coefficient.}
@@ -51,6 +51,17 @@ dollars). Either standardise your variables, use \code{autoscale = TRUE}
 (rstanarm then rescales by the standard deviations of the data), derive
 scales from substantive knowledge, or use \code{\link[=empirical_bayes_priors]{empirical_bayes_priors()}}. See
 Gelman et al. (2008) and \code{vignette("bmbeR")}.
+}
+
+\section{One value per coefficient}{
+
+For slopes, name the values to say which coefficient each belongs to, e.g.
+\code{scale = c(mom_hs = 10, mom_iq = 1)}. Names are matched to the model's
+coefficients (the columns of the design matrix, so \code{groupb} rather than
+\code{group} for a factor) when the model is fitted: the order does not matter,
+and unknown or missing coefficients are an error. Values without names are
+used in the order of the coefficients. Use \code{unname()} if a vector carries
+names that are not coefficient names.
 }
 
 \examples{

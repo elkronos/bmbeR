@@ -98,7 +98,7 @@ fit <- fit_model_with_prior(
   kidiq, kid_score ~ mom_iq + mom_hs,
   prior_config = prior_config(
     intercept = prior_spec("normal", location = 80, scale = 20),
-    slope     = prior_spec("normal", location = 0, scale = c(1, 10))
+    slope     = prior_spec("normal", location = 0, scale = c(mom_iq = 1, mom_hs = 10))
   ),
   chains = 4, iter = 1000, refresh = 0
 )
