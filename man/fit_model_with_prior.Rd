@@ -82,9 +82,10 @@ work on the result.
 
 \strong{Data-informed priors.} The intercept prior from
 \code{\link[=empirical_bayes_priors]{empirical_bayes_priors()}} is placed on the intercept at the predictor
-means. When \code{data} has different predictor means from the data the priors
+means. When the fitted rows have different predictor means from the data the priors
 were derived from (always the case for power priors), the intercept prior
-is re-expressed at the means of \code{data} before fitting.
+is re-expressed at the means of the fitted rows before fitting. An intercept
+prior that you set yourself is never changed.
 
 \strong{Random numbers.} The \code{seed} is passed to Stan. The default is fixed, so
 repeated calls give identical chains unless you change it. R's own random

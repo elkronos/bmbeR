@@ -127,6 +127,18 @@ print.bmb_prior <- function(x, ...) {
 #' predictor means). This is how rstanarm parameterises the model; you do not
 #' need to centre the predictors yourself.
 #'
+#' Links that restrict the linear predictor are an exception: the inverse,
+#' identity, `1/mu^2` and square-root links of the Gamma, inverse-Gaussian,
+#' Poisson and negative binomial families, and the log link of the binomial
+#' family. There rstanarm places the intercept prior, truncated to the allowed
+#' range, on the smallest (binomial: largest) value of the linear predictor
+#' over the observations. The log link avoids this for positive outcomes and
+#' counts.
+#'
+#' A normal, Student-t or Cauchy prior on the auxiliary parameter is truncated
+#' below at its location, so with a location above zero smaller values are
+#' impossible. Use location 0 for the usual half-distributions.
+#'
 #' @param intercept,slope,aux Priors created with [prior_spec()]. Native
 #'   rstanarm prior objects (e.g. `rstanarm::normal(0, 1)`) and the
 #'   list format used by bmbeR 1.x (e.g.
@@ -167,7 +179,8 @@ as_prior_spec <- function(x, role = c("intercept", "slope", "aux")) {
     spec <- if (dist == "exponential") {
       prior_spec("exponential", rate = 1 / (x$scale %||% 1), autoscale = isTRUE(x$autoscale))
     } else {
-      prior_spec(dist, location = x$location %||% 0, scale = x$scale %||% 2.5,
+      prior_spec(dist, location = x$location %||% 0,
+                 scale = x$scale %||% (if (role == "aux") 1 else 2.5),
                  df = if (dist == "student_t") x$df %||% 1 else 3,
                  autoscale = isTRUE(x$autoscale))
     }
@@ -197,8 +210,8 @@ as_prior_spec <- function(x, role = c("intercept", "slope", "aux")) {
                  spec$type, role, paste(allowed_types[[role]], collapse = ", ")),
          call. = FALSE)
   }
-  if (role != "slope" && (length(spec$location) > 1L || length(spec$scale) > 1L)) {
-    stop(sprintf("The %s prior must have a single location and scale.", role),
+  if (role != "slope" && max(length(spec$location), length(spec$scale), length(spec$df)) > 1L) {
+    stop(sprintf("The %s prior must have a single location and scale (and df).", role),
          call. = FALSE)
   }
   spec
@@ -207,7 +220,13 @@ as_prior_spec <- function(x, role = c("intercept", "slope", "aux")) {
 # Convert user input to a bmb_prior_config.
 as_prior_config <- function(x) {
   if (is.null(x)) return(prior_config())
-  if (inherits(x, "bmb_prior_config")) return(x)
+  if (inherits(x, "bmb_prior_config")) {
+    # Components may have been replaced since prior_config() validated them.
+    for (nm in c("intercept", "slope", "aux")) {
+      if (!is.null(x[[nm]])) x[[nm]] <- as_prior_spec(x[[nm]], nm)
+    }
+    return(x)
+  }
   if (inherits(x, "bmb_prior")) {
     stop("`prior_config` must combine priors with prior_config(intercept = , slope = , aux = ), ",
          "not a single prior_spec().", call. = FALSE)
@@ -273,7 +292,9 @@ prior_args_from_config <- function(cfg) {
 
 # Returns a data frame with one row per parameter carrying the prior that
 # rstanarm used. The intercept row refers to the intercept at the
-# predictor means (the parameter the prior is placed on).
+# predictor means, or for restricted links to the extreme linear predictor
+# (the parameter the prior is placed on; see intercept_bound()). `lower` and
+# `upper` are the bounds at which the prior is truncated.
 resolve_priors <- function(fit) {
   check_stanreg(fit, glm_only = TRUE)
   ps <- rstanarm::prior_summary(fit)
@@ -284,18 +305,21 @@ resolve_priors <- function(fit) {
   if (isTRUE(attr(ps, "sparse"))) {
     stop("Models fitted with sparse = TRUE are not supported.", call. = FALSE)
   }
-  coef_names <- colnames(rstanarm::get_x(fit))
+  coef_names <- setdiff(colnames(rstanarm::get_x(fit)), fit$dropped_cols)
   has_intercept <- "(Intercept)" %in% coef_names
   slopes <- setdiff(coef_names, "(Intercept)")
   rows <- list()
   norm_dist <- function(d) if (is.null(d) || is.na(d)) "flat" else if (d == "t") "student_t" else d
   if (has_intercept && !is.null(ps$prior_intercept)) {
     p <- ps$prior_intercept
+    bound <- intercept_bound(stats::family(fit))
     rows[[length(rows) + 1L]] <- data.frame(
       variable = "(Intercept)", role = "intercept", dist = norm_dist(p$dist),
       location = as.numeric(p$location %||% 0)[1L],
       scale = as.numeric(p$adjusted_scale %||% p$scale %||% NA)[1L],
-      df = as.numeric(p$df %||% NA)[1L], stringsAsFactors = FALSE)
+      df = as.numeric(p$df %||% NA)[1L],
+      lower = if (bound == "min") 0 else -Inf, upper = if (bound == "max") 0 else Inf,
+      stringsAsFactors = FALSE)
   }
   if (length(slopes) > 0L) {
     p <- ps$prior
@@ -307,7 +331,7 @@ resolve_priors <- function(fit) {
     rows[[length(rows) + 1L]] <- data.frame(
       variable = slopes, role = "slope", dist = norm_dist(p$dist),
       location = rec(p$location %||% 0), scale = rec(p$adjusted_scale %||% p$scale),
-      df = rec(p$df), stringsAsFactors = FALSE)
+      df = rec(p$df), lower = -Inf, upper = Inf, stringsAsFactors = FALSE)
   }
   if (!is.null(ps$prior_aux)) {
     p <- ps$prior_aux
@@ -317,11 +341,14 @@ resolve_priors <- function(fit) {
       loc <- NA_real_
     } else {
       scale <- p$adjusted_scale %||% p$scale %||% NA_real_
-      loc <- 0
+      # rstanarm adds the location to a half-distribution, so the prior is
+      # truncated at its location.
+      loc <- as.numeric(p$location %||% 0)[1L]
     }
     rows[[length(rows) + 1L]] <- data.frame(
       variable = p$aux_name, role = "aux", dist = dist, location = loc,
       scale = as.numeric(scale)[1L], df = as.numeric(p$df %||% NA)[1L],
+      lower = if (is.na(loc)) 0 else loc, upper = Inf,
       stringsAsFactors = FALSE)
   }
   out <- do.call(rbind, rows)
@@ -346,17 +373,19 @@ resolve_priors <- function(fit) {
 #' returns it as a data frame.
 #'
 #' The intercept row describes the prior on the intercept at the predictor
-#' means, which is the parameter rstanarm places its prior on. Auxiliary
-#' parameters (e.g. `sigma`) have half-distributions on the positive real
-#' line, except for the exponential.
+#' means, which is the parameter rstanarm places its prior on (for links that
+#' restrict the linear predictor, the extreme linear predictor; see
+#' [prior_config()]). Auxiliary parameters (e.g. `sigma`) have distributions
+#' truncated below at their location, except for the exponential.
 #'
 #' @param fit A `stanreg` object from [rstanarm::stan_glm()],
-#'   [rstanarm::stan_glmer()] or [fit_model_with_prior()], fitted without
-#'   `QR = TRUE`.
+#'   [rstanarm::stan_glm.nb()], [rstanarm::stan_glmer()] or
+#'   [fit_model_with_prior()], fitted without `QR = TRUE`.
 #' @return A data frame with one row per parameter and columns `variable`,
 #'   `role` (`"intercept"`, `"slope"` or `"aux"`), `dist`, `location`,
-#'   `scale`, `df`, `prior_sd` (the prior standard deviation, `Inf` when it
-#'   does not exist) and `prior` (a readable description).
+#'   `scale`, `df`, `lower` and `upper` (the bounds of the prior), `prior_sd`
+#'   (the prior standard deviation, `Inf` when it does not exist and `NA` for
+#'   a truncated intercept prior) and `prior` (a readable description).
 #' @examples
 #' \donttest{
 #' data(kidiq, package = "rstanarm")
@@ -373,11 +402,18 @@ prior_table <- function(fit) {
 }
 
 # Draws of the parameters on which the priors are placed: identical to
-# as.matrix(fit) except the intercept is evaluated at the predictor means.
+# as.matrix(fit) except the intercept is evaluated at the predictor means or,
+# for links that restrict the linear predictor, is the extreme linear predictor.
 prior_scale_draws <- function(fit, priors = resolve_priors(fit),
                               draws = as.matrix(fit), keep_all = FALSE) {
   X <- rstanarm::get_x(fit)
-  if ("(Intercept)" %in% colnames(X) && ncol(X) > 1L) {
+  X <- X[, setdiff(colnames(X), fit$dropped_cols), drop = FALSE]
+  bound <- intercept_bound(stats::family(fit))
+  if ("(Intercept)" %in% colnames(X) && bound != "none") {
+    check_has_posterior(fit)
+    eta <- rstanarm::posterior_linpred(fit)
+    draws[, "(Intercept)"] <- if (bound == "min") apply(eta, 1L, min) else apply(eta, 1L, max)
+  } else if ("(Intercept)" %in% colnames(X) && ncol(X) > 1L) {
     slopes <- setdiff(colnames(X), "(Intercept)")
     xbar <- colMeans(X[, slopes, drop = FALSE])
     draws[, "(Intercept)"] <- draws[, "(Intercept)"] +
@@ -387,8 +423,8 @@ prior_scale_draws <- function(fit, priors = resolve_priors(fit),
 }
 
 # Log density of each prior evaluated at each draw (draws x parameters).
-# Constants are included so values are proper log densities (half-densities
-# for positive auxiliary parameters).
+# Constants are included so values are proper log densities, also for
+# truncated priors.
 prior_log_density <- function(draws, priors) {
   out <- matrix(0, nrow(draws), nrow(priors), dimnames = list(NULL, priors$variable))
   for (i in seq_len(nrow(priors))) {
@@ -403,18 +439,33 @@ prior_log_density <- function(draws, priors) {
       exponential = dexp(x, 1 / pr$scale, log = TRUE),
       flat = rep(0, length(x))
     )
-    if (half) ld <- ld + log(2)
+    ld <- ld - if (half) log(0.5) else log(prior_mass(pr))
     out[, i] <- ld
   }
   out
 }
 
-# Prior standard deviation of each parameter (Inf when it does not exist).
+# Probability that an untruncated intercept prior gives to its allowed range.
+prior_mass <- function(pr) {
+  lower <- pr$lower %||% -Inf
+  upper <- pr$upper %||% Inf
+  if (pr$role != "intercept" || pr$dist == "flat" || (lower == -Inf && upper == Inf)) return(1)
+  cdf <- function(q) {
+    z <- (q - pr$location) / pr$scale
+    switch(pr$dist, normal = stats::pnorm(z), student_t = stats::pt(z, pr$df),
+           cauchy = stats::pcauchy(z))
+  }
+  cdf(upper) - cdf(lower)
+}
+
+# Prior standard deviation of each parameter (Inf when it does not exist, NA
+# for truncated intercept priors).
 prior_sd <- function(priors) {
   vapply(seq_len(nrow(priors)), function(i) {
     pr <- priors[i, ]
     half <- pr$role == "aux" && pr$dist != "exponential"
     s <- pr$scale
+    if (prior_mass(pr) < 1) return(NA_real_)
     switch(pr$dist,
       normal = if (half) s * sqrt(1 - 2 / pi) else s,
       student_t = {
@@ -446,6 +497,9 @@ prior_density_grid <- function(pr, x) {
     exponential = dexp(x, 1 / pr$scale),
     flat = rep(NA_real_, length(x))
   )
-  if (half) d <- ifelse(x < 0, 0, 2 * d)
+  if (half) return(ifelse(x < pr$location, 0, 2 * d))
+  if (pr$role == "intercept") {
+    d <- ifelse(x < (pr$lower %||% -Inf) | x > (pr$upper %||% Inf), 0, d / prior_mass(pr))
+  }
   d
 }

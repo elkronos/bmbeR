@@ -96,7 +96,8 @@ plot_posterior_distributions <- function(model_fit, prob = 0.95, prob_inner = 0.
 #' [rstanarm::posterior_vs_prior()], no refitting is needed.
 #'
 #' The intercept is shown at the predictor means, which is the parameter
-#' rstanarm places its prior on.
+#' rstanarm places its prior on (for links that restrict the linear predictor,
+#' the extreme linear predictor is shown; see [prior_config()]).
 #'
 #' @param fit A `stanreg` object from [rstanarm::stan_glm()] or
 #'   [rstanarm::stan_glmer()] (population-level parameters only).
@@ -124,7 +125,7 @@ plot_prior_posterior <- function(fit, pars = NULL, n_grid = 300L) {
   for (v in pars) {
     x <- theta[, v]
     pr <- priors[priors$variable == v, ]
-    label <- if (v == "(Intercept)") "(Intercept) at predictor means" else v
+    label <- if (v == "(Intercept)") intercept_label(stats::family(fit)) else v
     dens <- stats::density(x)
     post[[v]] <- data.frame(parameter = label, x = dens$x, density = dens$y,
                             stringsAsFactors = FALSE)
@@ -137,7 +138,8 @@ plot_prior_posterior <- function(fit, pars = NULL, n_grid = 300L) {
       # Cap the extension so a vague prior does not squash the posterior.
       lo <- max(min(q[1] - 0.5 * span, centre - 2 * pr$scale), q[1] - 3 * span)
       hi <- min(max(q[2] + 0.5 * span, centre + 2 * pr$scale), q[2] + 3 * span)
-      if (pr$role == "aux") lo <- max(lo, 0)
+      lo <- max(lo, min(pr$lower, q[1]))
+      hi <- min(hi, max(pr$upper, q[2]))
       grid <- seq(lo, hi, length.out = n_grid)
       prior_d[[v]] <- data.frame(parameter = label, x = grid,
                                  density = prior_density_grid(pr, grid),

@@ -47,7 +47,8 @@ non-negative whole number).}
 }
 \value{
 An object of class \code{bmb_prior_check} with elements \code{yrep} (a
-draws x observations matrix), \code{y} (the observed outcome, for scale),
+draws x observations matrix), \code{y} (the observed outcome of the same
+observations, for scale),
 \code{summary} (a list of summary statistics), \code{fit} (the prior-only model),
 \code{binary}, \code{family} and \code{prior_summary}. Has \code{print()}, \code{plot()} and
 \code{as.data.frame()} methods.
@@ -71,6 +72,13 @@ All priors must be proper: an improper flat prior has no prior predictive
 distribution, so \code{prior_spec("flat")} components are rejected. Warnings
 from sampling the prior (e.g. divergences) are summarised in a single
 warning because they make the simulated data sets less trustworthy.
+
+Links that restrict the linear predictor (see \code{\link[=prior_config]{prior_config()}}), including
+the default inverse link of \code{\link[stats:family]{stats::Gamma()}}, are rejected for models with
+an intercept: with \code{prior_PD = TRUE}, rstanarm returns intercepts without
+the adjustment these links need, so its simulated outcomes are wrong. Use
+the log link (binomial: logit).
+
 Intercept priors from \code{\link[=empirical_bayes_priors]{empirical_bayes_priors()}} are re-expressed at the
 predictor means of \code{data}, as in \code{\link[=fit_model_with_prior]{fit_model_with_prior()}}. R's random
 number stream is left unchanged.

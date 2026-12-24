@@ -26,7 +26,8 @@ posterior in the tail of its prior suggests prior-data conflict. Unlike
 }
 \details{
 The intercept is shown at the predictor means, which is the parameter
-rstanarm places its prior on.
+rstanarm places its prior on (for links that restrict the linear predictor,
+the extreme linear predictor is shown; see \code{\link[=prior_config]{prior_config()}}).
 }
 \examples{
 \donttest{

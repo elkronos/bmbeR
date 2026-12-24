@@ -34,16 +34,19 @@ binomial model, regression otherwise), \code{"regression"} or
 \item{prob}{Probability mass of the predictive intervals used for
 \code{Coverage}.}
 
-\item{ndraws}{Number of posterior draws to use (default: all).}
+\item{ndraws}{Number of posterior draws used for the point and interval
+metrics (default: all). The ELPD always uses all draws.}
 
-\item{seed}{Seed for posterior predictive simulation.}
+\item{seed}{Seed for choosing \code{ndraws} draws and for posterior predictive
+simulation.}
 
 \item{offset}{Offset for the test data, on the link scale, when the model
 was fitted with the \code{offset} argument of \code{\link[rstanarm:stan_glm]{rstanarm::stan_glm()}}.}
 }
 \value{
 An object of class \code{bmb_performance}: a named list of metrics
-(see Details) with attributes \code{type}, \code{n}, \code{prob}, \code{threshold} and
+(see Details) with attributes \code{type}, \code{n}, \code{prob}, \code{threshold},
+\code{discrete} (is the outcome discrete?) and
 \code{elpd_pointwise} (the per-observation ELPD used by
 \code{\link[=compare_performance]{compare_performance()}}). Access metrics with \code{$}, e.g. \code{perf$RMSE}, or
 convert with \code{as.data.frame()}.
@@ -72,7 +75,8 @@ model's response, e.g. \code{log(y)} for \code{log(y) ~ x}).
 distribution (lower is better), estimated from draws.
 \item \code{Coverage} and \code{Interval_Width}: share of test outcomes inside the
 central \code{prob} posterior predictive interval, and its mean width. For a
-well-calibrated model coverage should be close to \code{prob}.
+well-calibrated model coverage should be close to \code{prob}; for counts,
+whose intervals can only end at whole numbers, it is usually above.
 }
 
 Classification (binary outcomes of a binomial model):
@@ -91,6 +95,15 @@ rstanarm is on the link (log-odds) scale; probabilities are now used.
 \code{y ~ x + offset(log(exposure))}) are computed from \code{data_test}. If the
 model was fitted with the \code{offset} argument instead, supply the test-data
 offset with \code{offset}.
+
+\strong{Weights.} Every test observation counts once: weights used to fit the
+model do not affect the scores.
+
+\strong{Response.} Transformations are applied as in the training data: for
+\code{scale(y) ~ x}, test outcomes are standardised with the training mean and
+SD. Models fitted to proportions with the number of trials as \code{weights} are
+scored on the counts, with the trials taken from the same column of
+\code{data_test}.
 
 R's random number stream is left unchanged.
 }

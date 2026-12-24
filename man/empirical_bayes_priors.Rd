@@ -61,7 +61,12 @@ A maximum-likelihood GLM with the same formula and family is fitted first.
 Coefficients are on the link scale of \code{family}, so the priors are directly
 usable in \code{\link[=fit_model_with_prior]{fit_model_with_prior()}}. The intercept prior is placed on the
 intercept at the predictor means, which is how rstanarm parameterises the
-model.
+model. For links that restrict the linear predictor (see \code{\link[=prior_config]{prior_config()}})
+rstanarm does not, so the intercept keeps rstanarm's default, with a warning.
+
+rstanarm's priors are independent, so the correlations between the
+estimates are not carried over. This matters most for power priors when
+predictors are correlated.
 \itemize{
 \item \code{method = "unit_information"} (default; Kass & Wasserman, 1995):
 each prior is centred at the estimate with variance \code{n} times the

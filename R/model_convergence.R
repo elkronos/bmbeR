@@ -234,7 +234,7 @@ print.bmb_convergence <- function(x, digits = 3, ...) {
   if (!is.null(x$sampler)) {
     cat(sprintf("  Divergences: %d | max-treedepth hits: %d | min E-BFMI: %.2f\n",
                 x$sampler$divergent, x$sampler$treedepth_hits,
-                suppressWarnings(min(x$sampler$bfmi, na.rm = TRUE))))
+                if (all(is.na(x$sampler$bfmi))) NA_real_ else min(x$sampler$bfmi, na.rm = TRUE)))
   }
   if (length(x$issues) > 0L) {
     cat("  Issues:\n")

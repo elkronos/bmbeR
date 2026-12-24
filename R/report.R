@@ -12,7 +12,9 @@
 #' complete the checklist.
 #'
 #' Posterior predictive p-values use the mean, SD, minimum and maximum of the
-#' outcome. For binary outcomes they use the mean and, with at least 20
+#' outcome. They are mid-p-values, \eqn{P(T_{rep} > T) + P(T_{rep} = T)/2}, so
+#' that ties in discrete data (e.g. a minimum of zero in almost every simulated
+#' data set of counts) are not mistaken for misfit. For binary outcomes they use the mean and, with at least 20
 #' observations, a binned calibration statistic, because any model with an
 #' intercept reproduces the mean. The calibration statistic groups
 #' observations by fitted probability and sums the squared standardised
@@ -23,6 +25,9 @@
 #' Held-out performance is marked `check` when the coverage of the predictive
 #' intervals differs from their nominal level (`prob` in
 #' [evaluate_model_performance()]) by more than two binomial standard errors.
+#' For discrete outcomes only low coverage is marked, because intervals that
+#' end at whole numbers cover more than their nominal level even when the
+#' model is right.
 #'
 #' Use `format(report, type = "markdown")` (or knit the object in R Markdown
 #' or Quarto) for a Markdown version of the checklist.
@@ -62,6 +67,7 @@
 workflow_report <- function(fit, prior_check = NULL, sensitivity = NULL,
                             performance = NULL, prob = 0.95, seed = 1234) {
   check_stanreg(fit, glm_only = TRUE)
+  check_has_posterior(fit)
   validate_probability(prob, "prob", open = TRUE)
   validate_seed(seed)
   items <- list()
@@ -89,7 +95,7 @@ workflow_report <- function(fit, prior_check = NULL, sensitivity = NULL,
     add("Priors", "check", paste("Priors could not be summarised:", priors_error))
   } else {
     flat <- priors$variable[priors$dist == "flat"]
-    src <- prior_source(cfg, ps, X)
+    src <- prior_source(cfg, fit$call)
     detail <- sprintf("%s: %s", src, paste(sprintf("%s ~ %s", priors$variable,
                                                    describe_prior_rows(priors)), collapse = "; "))
     status <- "ok"
@@ -182,15 +188,25 @@ workflow_report <- function(fit, prior_check = NULL, sensitivity = NULL,
                         paste(extreme, collapse = ", ")) else ""))
 
   # 7. LOO -------------------------------------------------------------------
-  loo_obj <- suppressWarnings(loo::loo(fit))
-  k <- loo::pareto_k_values(loo_obj)
-  kthr <- pareto_k_threshold(nrow(draws))
-  nbad <- sum(k > kthr)
-  add("Cross-validation (PSIS-LOO)", if (nbad > 0L) "check" else "ok",
-      sprintf("elpd_loo = %.1f (SE %.1f), p_loo = %.1f; %d observation(s) with Pareto k > %.2f%s",
-              loo_obj$estimates["elpd_loo", 1], loo_obj$estimates["elpd_loo", 2],
-              loo_obj$estimates["p_loo", 1], nbad, kthr,
-              if (nbad > 0L) " (use loo(fit, k_threshold = 0.7) or K-fold CV)" else ""))
+  # rstanarm refuses LOO for models with unequal weights.
+  loo_error <- NULL
+  loo_obj <- tryCatch(suppressWarnings(loo::loo(fit)), error = function(e) {
+    loo_error <<- conditionMessage(e)
+    NULL
+  })
+  if (is.null(loo_obj)) {
+    add("Cross-validation (PSIS-LOO)", "missing",
+        paste("Not available:", trimws(gsub("\\s+", " ", loo_error))))
+  } else {
+    k <- loo::pareto_k_values(loo_obj)
+    kthr <- pareto_k_threshold(nrow(draws))
+    nbad <- sum(k > kthr)
+    add("Cross-validation (PSIS-LOO)", if (nbad > 0L) "check" else "ok",
+        sprintf("elpd_loo = %.1f (SE %.1f), p_loo = %.1f; %d observation(s) with Pareto k > %.2f%s",
+                loo_obj$estimates["elpd_loo", 1], loo_obj$estimates["elpd_loo", 2],
+                loo_obj$estimates["p_loo", 1], nbad, kthr,
+                if (nbad > 0L) " (use loo(fit, k_threshold = 0.7) or K-fold CV)" else ""))
+  }
 
   # 8. Sensitivity -----------------------------------------------------------
   sens_error <- priors_error
@@ -240,7 +256,9 @@ workflow_report <- function(fit, prior_check = NULL, sensitivity = NULL,
     if ("Coverage" %in% names(vals) && !is.na(vals[["Coverage"]])) {
       target <- attr(performance, "prob")
       se <- sqrt(target * (1 - target) / attr(performance, "n"))
-      if (abs(vals[["Coverage"]] - target) > 2 * se) {
+      gap <- vals[["Coverage"]] - target
+      if (isTRUE(attr(performance, "discrete"))) gap <- min(gap, 0)
+      if (abs(gap) > 2 * se) {
         status <- "check"
         detail <- paste0(detail, sprintf(". Coverage differs from the nominal %g%% by more than two standard errors: the predictive intervals are %s.",
                                          100 * target,
@@ -261,32 +279,17 @@ workflow_report <- function(fit, prior_check = NULL, sensitivity = NULL,
             class = "bmb_report")
 }
 
-# Where the priors came from: the bmbeR configuration when the model was
-# fitted with fit_model_with_prior(), otherwise inferred from prior_summary().
-prior_source <- function(cfg, ps, X) {
+# Where the priors came from. The model call holds every prior argument that
+# was given, whether through prior_config(), `...` or rstanarm directly.
+prior_source <- function(cfg, call) {
   if (!is.null(attr(cfg, "method"))) {
     return(sprintf("data-informed (%s)", attr(cfg, "method")))
   }
-  if (!is.null(cfg)) {
-    given <- c("intercept", "slope", "aux")[!vapply(cfg[c("intercept", "slope", "aux")], is.null, logical(1))]
-    if (length(given) == 0L) return("rstanarm defaults (weakly informative, autoscaled)")
-    if (length(given) == 3L) return("user-specified")
-    return(sprintf("user-specified for %s; rstanarm defaults otherwise",
-                   paste(given, collapse = " and ")))
-  }
-  if (is_default_priors(ps, X)) "rstanarm defaults (weakly informative, autoscaled)" else "user-specified"
-}
-
-is_default_priors <- function(ps, X) {
-  has_slopes <- length(setdiff(colnames(X), "(Intercept)")) > 0L
-  slope_default <- !has_slopes ||
-    (isTRUE(ps$prior$dist == "normal") && all(ps$prior$scale == 2.5) &&
-       !is.null(ps$prior$adjusted_scale))
-  intercept_default <- is.null(ps$prior_intercept) ||
-    (isTRUE(ps$prior_intercept$dist == "normal") && isTRUE(ps$prior_intercept$scale == 2.5))
-  aux_default <- is.null(ps$prior_aux) ||
-    (isTRUE(ps$prior_aux$dist == "exponential") && isTRUE(ps$prior_aux$rate == 1))
-  slope_default && intercept_default && aux_default
+  map <- c(prior_intercept = "intercept", prior = "slope", prior_aux = "aux")
+  given <- unname(map[names(map) %in% names(call)])
+  if (length(given) == 0L) return("rstanarm defaults (weakly informative, autoscaled)")
+  if (length(given) == length(map)) return("user-specified")
+  sprintf("user-specified for %s; rstanarm defaults otherwise", paste(given, collapse = " and "))
 }
 
 describe_prior_rows <- function(priors) {
@@ -304,34 +307,43 @@ describe_prior_rows <- function(priors) {
   }, character(1))
 }
 
-# Posterior predictive p-values P(T(yrep) >= T(y)) for simple statistics.
-# For binary outcomes, a binned calibration statistic replaces the SD, min and
-# max (which are determined by the mean for 0/1 data).
+# Posterior predictive mid-p-values P(T(yrep) > T(y)) + P(T(yrep) = T(y)) / 2
+# for simple statistics. For binary outcomes, a binned calibration statistic
+# replaces the SD, min and max (which are determined by the mean for 0/1 data).
 ppc_pvalues <- function(fit, ndraws = 1000L, seed = 1234) {
   y <- rstanarm::get_y(fit)
-  if (is.matrix(y)) y <- y[, 1L]
-  y <- if (is.factor(y) || is.logical(y)) binary_to_01(y) else as.numeric(y)
+  binary <- stats::family(fit)$family == "binomial" && is_binary_outcome(y)
+  y <- if (is.matrix(y)) y[, 1L] else if (binary) binary_to_01(y) else as.numeric(y)
   nd <- min(ndraws, nrow(as.matrix(fit)))
   yrep <- preserve_seed(rstanarm::posterior_predict(fit, draws = nd, seed = seed))
-  binary <- all(y %in% c(0, 1))
   stats_fun <- if (binary) list(mean = mean) else list(mean = mean, sd = sd, min = min, max = max)
+  observed <- vapply(stats_fun, function(f) f(y), numeric(1))
   out <- data.frame(
     statistic = names(stats_fun),
-    observed = vapply(stats_fun, function(f) f(y), numeric(1)),
-    p_value = vapply(stats_fun, function(f) mean(apply(yrep, 1L, f) >= f(y)), numeric(1)),
+    observed = observed,
+    p_value = vapply(names(stats_fun), function(nm) {
+      mid_p(apply(yrep, 1L, stats_fun[[nm]]), observed[[nm]])
+    }, numeric(1)),
     one_sided = FALSE,
     stringsAsFactors = FALSE, row.names = NULL
   )
   if (binary && length(y) >= 20L) {
-    p_hat <- colMeans(preserve_seed(rstanarm::posterior_epred(fit, draws = nd)))
+    p_hat <- colMeans(rstanarm::posterior_epred(fit))
     calib <- binned_calibration(p_hat, n_bins = min(10L, length(y) %/% 20L))
     t_obs <- calib(y)
     t_rep <- apply(yrep, 1L, calib)
     out <- rbind(out, data.frame(statistic = "calibration", observed = t_obs,
-                                 p_value = mean(t_rep >= t_obs), one_sided = TRUE,
+                                 p_value = mid_p(t_rep, t_obs), one_sided = TRUE,
                                  stringsAsFactors = FALSE))
   }
   out
+}
+
+# Ties are compared with a tolerance because means and SDs of equal data can
+# differ by rounding error.
+mid_p <- function(t_rep, t_obs) {
+  tie <- abs(t_rep - t_obs) <= 1e-10 * max(1, abs(t_obs))
+  mean(t_rep > t_obs & !tie) + mean(tie) / 2
 }
 
 # Returns a function computing sum_b (O_b - E_b)^2 / (n_b pbar_b (1 - pbar_b))

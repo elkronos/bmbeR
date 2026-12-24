@@ -28,12 +28,20 @@
 #' distribution, so `prior_spec("flat")` components are rejected. Warnings
 #' from sampling the prior (e.g. divergences) are summarised in a single
 #' warning because they make the simulated data sets less trustworthy.
+#'
+#' Links that restrict the linear predictor (see [prior_config()]), including
+#' the default inverse link of [stats::Gamma()], are rejected for models with
+#' an intercept: with `prior_PD = TRUE`, rstanarm returns intercepts without
+#' the adjustment these links need, so its simulated outcomes are wrong. Use
+#' the log link (binomial: logit).
+#'
 #' Intercept priors from [empirical_bayes_priors()] are re-expressed at the
 #' predictor means of `data`, as in [fit_model_with_prior()]. R's random
 #' number stream is left unchanged.
 #'
 #' @return An object of class `bmb_prior_check` with elements `yrep` (a
-#'   draws x observations matrix), `y` (the observed outcome, for scale),
+#'   draws x observations matrix), `y` (the observed outcome of the same
+#'   observations, for scale),
 #'   `summary` (a list of summary statistics), `fit` (the prior-only model),
 #'   `binary`, `family` and `prior_summary`. Has `print()`, `plot()` and
 #'   `as.data.frame()` methods.
@@ -67,15 +75,22 @@ prior_predictive_check <- function(data, formula, family = gaussian(),
   validate_positive_integer(iter, "iter")
   validate_seed(seed)
   family <- normalize_family(family, env)
-  y <- get_response(formula, data)
-  check_response_family(y, family)
+  design <- model_design(formula, data, dots, env)
+  check_response_family(design$y, family)
+  check_proportion_counts(design$y, design$weights, family)
+  if ("(Intercept)" %in% colnames(design$X) && intercept_bound(family) != "none") {
+    stop(sprintf(paste0("rstanarm does not simulate correctly from the prior for the %s family with the ",
+                        "%s link. Use the %s link."), family$family, family$link,
+                 if (family$family == "binomial") "logit" else "log"),
+         call. = FALSE)
+  }
   if (!is.null(plausible_range)) {
     if (!is.numeric(plausible_range) || length(plausible_range) != 2L ||
         anyNA(plausible_range) || plausible_range[1] >= plausible_range[2]) {
       stop("`plausible_range` must be c(lower, upper) with lower < upper.", call. = FALSE)
     }
   }
-  cfg <- prepare_prior_config(as_prior_config(prior_config), formula, data)
+  cfg <- prepare_prior_config(as_prior_config(prior_config), formula, data, design)
   flat <- names(Filter(function(p) !is.null(p) && identical(p$type, "flat"), cfg[c("intercept", "slope", "aux")]))
   if (length(flat) > 0L) {
     stop(sprintf(paste0("Prior predictive checks need proper priors, but the %s prior is flat. ",
@@ -100,6 +115,9 @@ prior_predictive_check <- function(data, formula, family = gaussian(),
   n_avail <- nrow(as.matrix(fit))
   yrep <- preserve_seed(rstanarm::posterior_predict(fit, draws = min(ndraws, n_avail), seed = seed))
 
+  # The outcome as fitted: rstanarm turns proportions into counts, and `subset`
+  # and missing values remove rows.
+  y <- rstanarm::get_y(fit)
   binary <- family$family == "binomial" && is_binary_outcome(y)
   y_num <- if (is.matrix(y)) y[, 1L] else if (binary) binary_to_01(y) else as.numeric(y)
   if (is.matrix(y)) {
@@ -111,10 +129,10 @@ prior_predictive_check <- function(data, formula, family = gaussian(),
     yrep_quantiles = stats::quantile(yrep, c(0.01, 0.05, 0.5, 0.95, 0.99), names = TRUE)
   )
   if (family$family == "binomial") {
-    # Prior predictive success probabilities for each observation.
-    pprob <- preserve_seed(rstanarm::posterior_epred(fit, draws = nrow(yrep)))
+    # Prior predictive success probabilities for each observation, all draws.
+    pprob <- rstanarm::posterior_epred(fit)
     summ$share_extreme <- mean(pprob < 0.05 | pprob > 0.95)
-    prop <- if (is.matrix(y)) rowMeans(yrep_prop) else rowMeans(yrep)
+    prop <- if (is.matrix(y)) rowMeans(yrep_prop, na.rm = TRUE) else rowMeans(yrep)
     summ$proportion_quantiles <- stats::quantile(prop, c(0.05, 0.5, 0.95))
   } else {
     summ$yrep_mean_quantiles <- stats::quantile(rowMeans(yrep), c(0.05, 0.5, 0.95))

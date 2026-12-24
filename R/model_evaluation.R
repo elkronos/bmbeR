@@ -20,7 +20,8 @@
 #'   distribution (lower is better), estimated from draws.
 #' * `Coverage` and `Interval_Width`: share of test outcomes inside the
 #'   central `prob` posterior predictive interval, and its mean width. For a
-#'   well-calibrated model coverage should be close to `prob`.
+#'   well-calibrated model coverage should be close to `prob`; for counts,
+#'   whose intervals can only end at whole numbers, it is usually above.
 #'
 #' Classification (binary outcomes of a binomial model):
 #' * `Accuracy`, `Precision`, `Recall`, `F1_Score` after classifying the
@@ -37,6 +38,15 @@
 #' model was fitted with the `offset` argument instead, supply the test-data
 #' offset with `offset`.
 #'
+#' **Weights.** Every test observation counts once: weights used to fit the
+#' model do not affect the scores.
+#'
+#' **Response.** Transformations are applied as in the training data: for
+#' `scale(y) ~ x`, test outcomes are standardised with the training mean and
+#' SD. Models fitted to proportions with the number of trials as `weights` are
+#' scored on the counts, with the trials taken from the same column of
+#' `data_test`.
+#'
 #' R's random number stream is left unchanged.
 #'
 #' @param fit A `stanreg` object.
@@ -50,13 +60,16 @@
 #'   `"classification"`.
 #' @param prob Probability mass of the predictive intervals used for
 #'   `Coverage`.
-#' @param ndraws Number of posterior draws to use (default: all).
-#' @param seed Seed for posterior predictive simulation.
+#' @param ndraws Number of posterior draws used for the point and interval
+#'   metrics (default: all). The ELPD always uses all draws.
+#' @param seed Seed for choosing `ndraws` draws and for posterior predictive
+#'   simulation.
 #' @param offset Offset for the test data, on the link scale, when the model
 #'   was fitted with the `offset` argument of [rstanarm::stan_glm()].
 #'
 #' @return An object of class `bmb_performance`: a named list of metrics
-#'   (see Details) with attributes `type`, `n`, `prob`, `threshold` and
+#'   (see Details) with attributes `type`, `n`, `prob`, `threshold`,
+#'   `discrete` (is the outcome discrete?) and
 #'   `elpd_pointwise` (the per-observation ELPD used by
 #'   [compare_performance()]). Access metrics with `$`, e.g. `perf$RMSE`, or
 #'   convert with `as.data.frame()`.
@@ -90,10 +103,12 @@ evaluate_model_performance <- function(fit, data_test, formula = NULL,
                                        prob = 0.9, ndraws = NULL, seed = 1234,
                                        offset = NULL) {
   check_stanreg(fit)
+  check_has_posterior(fit)
   analysis_type <- match.arg(analysis_type)
   validate_probability(threshold, "threshold", open = TRUE)
   validate_probability(prob, "prob", open = TRUE)
   validate_seed(seed)
+  if (!is.null(ndraws)) validate_positive_integer(ndraws, "ndraws")
   fit_formula <- stats::formula(fit)
   if (!is.null(formula) && !identical(deparse(formula), deparse(fit_formula))) {
     stop(sprintf("`formula` (%s) differs from the model's formula (%s); omit it.",
@@ -103,7 +118,7 @@ evaluate_model_performance <- function(fit, data_test, formula = NULL,
   formula <- fit_formula
   validate_data_formula(data_test, formula, data_arg = "data_test")
 
-  vars <- intersect(all.vars(stats::terms(fit)), colnames(data_test))
+  vars <- intersect(union(all.vars(stats::terms(fit)), all.vars(formula)), colnames(data_test))
   complete <- stats::complete.cases(data_test[, vars, drop = FALSE])
   if (!is.null(offset)) {
     if (!is.numeric(offset) || length(offset) != nrow(data_test)) {
@@ -120,7 +135,19 @@ evaluate_model_performance <- function(fit, data_test, formula = NULL,
   if (nrow(data_test) == 0L) stop("No complete test observations.", call. = FALSE)
   off <- test_offset(fit, data_test, offset)
 
-  y <- get_response(formula, data_test)
+  y <- test_response(fit, data_test)
+  # rstanarm would re-evaluate the response expression on the test data (e.g.
+  # scale(y) with the test mean), so give it the response computed here.
+  if (is.null(fit$glmod)) {
+    data_test$.bmb_y <- if (is_binary_outcome(y)) binary_to_01(y) else y
+    fit$formula[[2L]] <- quote(.bmb_y)
+  } else if (!same_response(y, formula, data_test)) {
+    stop("For multilevel models the response must have the same meaning in the test data as in ",
+         "the training data; transform it before fitting (e.g. add a standardised column) and ",
+         "keep its factor levels.", call. = FALSE)
+  }
+  # Weights of the training observations do not apply to the test data.
+  fit$weights <- NULL
   fam <- stats::family(fit)$family
   binary <- fam == "binomial" && is_binary_outcome(y)
   type <- if (analysis_type == "auto") {
@@ -131,7 +158,7 @@ evaluate_model_performance <- function(fit, data_test, formula = NULL,
   }
 
   draws <- if (is.null(ndraws)) NULL else min(ndraws, nrow(as.matrix(fit)))
-  ll <- preserve_seed(rstanarm::log_lik(fit, newdata = data_test, draws = draws, offset = off))
+  ll <- rstanarm::log_lik(fit, newdata = data_test, offset = off)
   elpd_i <- log_mean_exp_cols(ll)
   n <- length(elpd_i)
   out <- list(
@@ -140,8 +167,8 @@ evaluate_model_performance <- function(fit, data_test, formula = NULL,
     ELPD_mean = mean(elpd_i)
   )
 
-  epred <- preserve_seed(rstanarm::posterior_epred(fit, newdata = data_test, draws = draws,
-                                                   offset = off))
+  epred <- withr::with_seed(seed, rstanarm::posterior_epred(fit, newdata = data_test, draws = draws,
+                                                            offset = off))
   if (type == "classification") {
     y01 <- binary_to_01(y)
     p <- colMeans(epred)
@@ -171,7 +198,47 @@ evaluate_model_performance <- function(fit, data_test, formula = NULL,
   }
   signature <- list(y = unname(as.vector(as.matrix(y))), rows = rownames(data_test))
   structure(out, class = "bmb_performance", type = type, n = n, prob = prob,
-            threshold = threshold, elpd_pointwise = elpd_i, test_signature = signature)
+            threshold = threshold,
+            discrete = fam %in% c("binomial", "poisson", "neg_binomial_2"),
+            elpd_pointwise = elpd_i, test_signature = signature)
+}
+
+# The test response on the scale used to fit the model. Data-dependent
+# transformations use the training data (`predvars`), and factor levels keep
+# their training order, so a test set with a single class is read correctly.
+test_response <- function(fit, data_test) {
+  trms <- stats::terms(fit)
+  resp <- attr(trms, "predvars")[[2L]] %||% stats::formula(fit)[[2L]]
+  y <- eval(resp, data_test, environment(trms) %||% globalenv())
+  y_fit <- rstanarm::get_y(fit)
+  if (is.factor(y_fit)) {
+    chr <- as.character(y)
+    if (!all(chr %in% levels(y_fit))) {
+      stop("The test response has levels that were not in the training data: ",
+           paste(setdiff(chr, levels(y_fit)), collapse = ", "), ".", call. = FALSE)
+    }
+    return(factor(chr, levels = levels(y_fit)))
+  }
+  if (is.matrix(y_fit) && ncol(y_fit) == 2L && !is.matrix(y)) {
+    # Fitted to proportions with the number of trials as weights.
+    trials <- tryCatch(eval(fit$call$weights, data_test, environment(trms)),
+                       error = function(e) NULL)
+    if (!is.numeric(trials) || length(trials) != nrow(data_test) || anyNA(trials)) {
+      stop("The model was fitted to proportions; the test data need the same `weights` ",
+           "column (number of trials), or use cbind(successes, failures) as the response.",
+           call. = FALSE)
+    }
+    s <- round(as.numeric(y) * trials)
+    return(cbind(successes = s, failures = trials - s))
+  }
+  if (is.matrix(y) && ncol(y) == 1L) y <- drop(y)
+  y
+}
+
+# Does evaluating the response expression on the test data give `y`?
+same_response <- function(y, formula, data_test) {
+  raw <- eval(formula[[2L]], data_test, environment(formula) %||% globalenv())
+  isTRUE(all.equal(raw, y, check.attributes = is.factor(y)))
 }
 
 # Total offset for the test data: offset terms in the formula, computed from
@@ -289,8 +356,9 @@ crps_draws <- function(yrep, y) {
 
 # Area under the ROC curve via the Mann-Whitney statistic.
 auc_rank <- function(y, p) {
-  n1 <- sum(y == 1)
-  n0 <- sum(y == 0)
+  # Doubles: the product of two integer counts overflows above 2^31.
+  n1 <- as.numeric(sum(y == 1))
+  n0 <- as.numeric(sum(y == 0))
   if (n1 == 0 || n0 == 0) return(NA_real_)
   r <- rank(p)
   (sum(r[y == 1]) - n1 * (n1 + 1) / 2) / (n1 * n0)

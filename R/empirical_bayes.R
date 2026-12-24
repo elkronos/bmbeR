@@ -11,7 +11,12 @@
 #' Coefficients are on the link scale of `family`, so the priors are directly
 #' usable in [fit_model_with_prior()]. The intercept prior is placed on the
 #' intercept at the predictor means, which is how rstanarm parameterises the
-#' model.
+#' model. For links that restrict the linear predictor (see [prior_config()])
+#' rstanarm does not, so the intercept keeps rstanarm's default, with a warning.
+#'
+#' rstanarm's priors are independent, so the correlations between the
+#' estimates are not carried over. This matters most for power priors when
+#' predictors are correlated.
 #'
 #' * `method = "unit_information"` (default; Kass & Wasserman, 1995):
 #'   each prior is centred at the estimate with variance `n` times the
@@ -117,6 +122,10 @@ empirical_bayes_priors <- function(data, formula, family = gaussian(),
   type <- match.arg(type)
   validate_data_formula(data, formula)
   family <- normalize_family(family, parent.frame())
+  # Expand `.` now, so that the weights column added below is not a predictor.
+  if ("." %in% all.vars(formula)) {
+    formula <- stats::formula(terms(formula, data = data))
+  }
   w <- eval(substitute(weights), data, parent.frame())
   if (!is.null(w)) {
     if (!is.numeric(w) || length(w) != nrow(data) || any(w < 0, na.rm = TRUE)) {
@@ -150,8 +159,15 @@ empirical_bayes_priors <- function(data, formula, family = gaussian(),
   if (!is.null(w)) n_unit <- n_unit * stats::model.weights(mf)
   n <- sum(n_unit)
   terms_x <- colnames(X)
-  has_intercept <- "(Intercept)" %in% terms_x
   slopes <- setdiff(terms_x, "(Intercept)")
+  has_intercept <- "(Intercept)" %in% terms_x
+  if (has_intercept && intercept_bound(family) != "none") {
+    warning(sprintf(paste0("With the %s family and %s link, rstanarm places the intercept prior on the ",
+                           "extreme linear predictor, not on the intercept. No intercept prior is ",
+                           "derived; rstanarm's default is used."), family$family, family$link),
+            call. = FALSE)
+    has_intercept <- FALSE
+  }
 
   beta <- mle$coef
   V <- mle$vcov
@@ -213,7 +229,7 @@ empirical_bayes_priors <- function(data, formula, family = gaussian(),
   attr(cfg, "family") <- family$family
   if (has_intercept) {
     attr(cfg, "intercept_basis") <- list(beta = beta, vcov = V, inflate = inflate,
-                                         xbar = if (length(slopes) > 0L) xbar else numeric())
+                                         prior = cfg$intercept, xbar = if (length(slopes) > 0L) xbar else numeric())
   }
   if (method == "power") {
     message("method = \"power\": `data` is treated as historical data. Do not fit the ",

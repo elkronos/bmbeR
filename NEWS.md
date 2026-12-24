@@ -1,3 +1,69 @@
+# bmbeR 2.1.1
+
+Fixes from a third review, which started from the list of all earlier bugs and
+looked for relatives of each one; see `REVIEW.md`. Every fix has a regression
+test that fails on 2.1.0.
+
+## Wrong results
+
+* For links that restrict the linear predictor (e.g. the default inverse link
+  of `Gamma()`), rstanarm places the intercept prior on the smallest or
+  largest linear predictor. `prior_table()`, `prior_sensitivity()`,
+  `plot_prior_posterior()` and `as_priorsense_draws()` now use that parameter
+  and the truncated prior. `empirical_bayes_priors()` no longer derives an
+  intercept prior for these links, and `prior_predictive_check()` rejects
+  them because rstanarm's simulations from the prior are wrong there.
+* With `subset`, data-informed intercept priors were placed at the predictor
+  means of all rows instead of the fitted ones.
+* An intercept prior that replaced the one from `empirical_bayes_priors()` was
+  overwritten when the model was fitted to data with other predictor means.
+* `evaluate_model_performance()` multiplied test densities by the *training*
+  weights; standardised the response with the test mean and SD in models such
+  as `scale(y) ~ x`; and returned `NaN` for `stan_glmer()` fits.
+* The location of a normal, Student-t or Cauchy prior on the auxiliary
+  parameter was ignored when rebuilding priors.
+* `rstanarm::normal()`, `student_t()` and `cauchy()` without a scale were given
+  scale 2.5 for the auxiliary parameter; rstanarm uses 1.
+* `prior_predictive_check()` compared simulated counts with observed
+  proportions for proportion responses, and with the outcomes of all rows when
+  `subset` was used.
+* `workflow_report()` marked correct count models as misfitting: posterior
+  predictive p-values counted ties as exceedances (now mid-p-values), and
+  over-coverage of discrete predictive intervals was treated as an error.
+* `workflow_report()` could describe user-specified priors as rstanarm's
+  defaults.
+* `AUC` was `NA` in large samples (integer overflow), and `ELPD` was `NaN`
+  instead of `-Inf` when an outcome had zero density under every draw.
+* Equal `weights` other than 1 were missing from the likelihood in
+  `prior_sensitivity()` and `as_priorsense_draws()`.
+* Draws from `prior_PD = TRUE` fits are no longer analysed as a posterior.
+
+## Errors on valid input
+
+* Factors with unused levels, `contrasts`, `subset` and empty interaction
+  cells no longer break the checks made before fitting.
+* `workflow_report()` works for weighted models (LOO is reported as missing).
+* `evaluate_model_performance()` scores proportion responses, and test sets
+  that contain a single class of a factor outcome.
+* `empirical_bayes_priors(y ~ ., weights = )` no longer uses the weights as a
+  predictor.
+* `stan_glm.nb()` and `stan_glmer.nb()` fits are accepted by the prior tools.
+
+## Reproducibility
+
+* K-fold comparisons use the same folds for every configuration, set by
+  `seed`; before, folds could differ between configurations.
+* `ndraws` in `evaluate_model_performance()`, the calibration check in
+  `workflow_report()` and the share of extreme probabilities in
+  `prior_predictive_check()` no longer depend on the session's random state.
+
+## Other changes
+
+* `prior_table()` gains the columns `lower` and `upper`.
+* A warning is given when rstanarm would lose successes by truncating
+  proportion times weight (e.g. 0.29 x 100 becomes 28).
+* macOS and Windows checks run in a separate, non-blocking workflow.
+
 # bmbeR 2.1.0
 
 Fixes from a second review of 2.0.0, each with a regression test.

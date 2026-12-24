@@ -8,8 +8,8 @@ as_priorsense_draws(fit)
 }
 \arguments{
 \item{fit}{A \code{stanreg} object from \code{\link[rstanarm:stan_glm]{rstanarm::stan_glm()}},
-\code{\link[rstanarm:stan_glmer]{rstanarm::stan_glmer()}} or \code{\link[=fit_model_with_prior]{fit_model_with_prior()}}, fitted without
-\code{QR = TRUE}.}
+\code{\link[rstanarm:stan_glm]{rstanarm::stan_glm.nb()}}, \code{\link[rstanarm:stan_glmer]{rstanarm::stan_glmer()}} or
+\code{\link[=fit_model_with_prior]{fit_model_with_prior()}}, fitted without \code{QR = TRUE}.}
 }
 \value{
 A \code{posterior::draws_array} (iterations x chains x variables).
@@ -28,7 +28,8 @@ prior from \code{\link[rstanarm:prior_summary.stanreg]{rstanarm::prior_summary()
 The draws contain:
 \itemize{
 \item every model parameter, with \code{(Intercept)} evaluated at the predictor
-means (the parameter rstanarm places its prior on);
+means (the parameter rstanarm places its prior on; see
+\code{\link[=prior_sensitivity]{prior_sensitivity()}} for links that restrict the linear predictor);
 \item \code{lprior[1]}, ..., \code{lprior[p]}: the log density of each population-level
 prior, in the row order of \code{\link[=prior_table]{prior_table()}}, so that priorsense's
 \code{prior_selection} argument can pick individual priors;
