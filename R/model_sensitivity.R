@@ -30,11 +30,25 @@
 #' \eqn{N(\bar y, s^2)}, `-2 * prior_sd_sens` is the share of posterior
 #' precision contributed by the prior, `-2 * lik_sd_sens` the share
 #' contributed by the data, and
-#' `conflict_z = prior_mean_sens / (2 * sqrt(prior_sd_sens * lik_sd_sens))`
-#' equals \eqn{(m_0 - \bar y)/\sqrt{s_0^2 + s^2}}, the classic prior
-#' predictive check of prior-data conflict (Box, 1980). Outside that model
-#' these are approximations. See the "Prior sensitivity" article on the
-#' package website for the derivations.
+#' `prior_mean_sens / (2 * sqrt(prior_sd_sens * lik_sd_sens))` equals
+#' \eqn{(m_0 - \bar y)/\sqrt{s_0^2 + s^2}}, the classic prior predictive check
+#' of prior-data conflict (Box, 1980). Outside that model these are
+#' approximations. See the "Prior sensitivity" article on the package website
+#' for the derivations.
+#'
+#' **Prior-data conflict.** `conflict_z` is the z-score of Box (1980). For
+#' [rstanarm::stan_glm()] coefficients with a normal prior that is
+#' power-scaled, it is computed directly: \eqn{\bar y} and \eqn{s} are the
+#' maximum-likelihood estimate and its standard error, which do not involve the
+#' prior. (When the dispersion is estimated, the standard error is widened by
+#' the ratio of the 97.5% quantiles of the t and normal distributions.) In all
+#' other cases it is the approximation above, computed from the
+#' sensitivities: other prior types, auxiliary parameters, multilevel and
+#' negative binomial models, intercepts with links that restrict the linear
+#' predictor, and models without a usable maximum-likelihood fit (e.g.
+#' separation in a logistic model). The approximation can miss a conflict in
+#' small samples, where the residual SD can grow to absorb it. The element
+#' `conflict_method` says which was used for each parameter.
 #'
 #' **Diagnosis** (per parameter). The prior's *influence* is
 #' `max(|prior_mean_sens|, |prior_sd_sens|)`: a prior matters if it moves the
@@ -44,12 +58,13 @@
 #' mean unchanged, so `lik_mean_sens = -prior_mean_sens`.)
 #' * `"-"`: the prior's influence is below `threshold`; the likelihood
 #'   dominates.
+#' * `"prior-data conflict"`: prior influential and
+#'   `|conflict_z| >= z_threshold`; prior and data disagree. If `conflict_z` is
+#'   the approximation, the likelihood must also be informative.
 #' * `"weak likelihood"`: the prior is influential and the likelihood is
 #'   not informative; the data say little about this parameter.
-#' * `"prior-data conflict"`: prior influential, likelihood informative, and
-#'   `|conflict_z| >= z_threshold`; prior and data disagree.
-#' * `"informative prior"`: prior influential and likelihood informative,
-#'   but they agree; fine if the prior is justified.
+#' * `"informative prior"`: prior influential and likelihood informative, with
+#'   no conflict detected; fine if the prior is justified.
 #'
 #' This refines the diagnosis of Kallioinen et al. (2023), which flags
 #' potential conflict whenever both prior and likelihood sensitivity are
@@ -102,7 +117,8 @@
 #' @return An object of class `bmb_prior_sensitivity` with elements
 #'   `summary` (one row per parameter), `perturbation` (one row per
 #'   component, alpha and parameter, with Pareto \eqn{\hat{k}}), `priors`
-#'   (the priors used, after autoscaling), and settings. Has `print()` and
+#'   (the priors used, after autoscaling), `conflict_method` (for each
+#'   parameter, `"direct"` or `"approximate"`; see Details), and settings. Has `print()` and
 #'   `plot()` methods.
 #' @references
 #' Kallioinen, N., Paananen, T., Bürkner, P.-C., & Vehtari, A. (2023).
@@ -162,6 +178,12 @@ prior_sensitivity <- function(fit, alpha = c(0.8, 1.25), threshold = 0.05,
   res <- power_scaling_core(theta[, pars, drop = FALSE], log_prior, log_lik,
                             alpha = alpha, threshold = threshold,
                             z_threshold = z_threshold)
+  # Where possible, replace the approximate conflict_z by the direct one.
+  z <- direct_conflict_z(fit, priors)[pars]
+  direct <- !is.na(z) & pars %in% scale_priors
+  res$summary$conflict_z[direct] <- z[direct]
+  res$summary$diagnosis <- diagnose_sensitivity(res$summary, threshold, z_threshold, direct)
+  res$conflict_method <- setNames(ifelse(direct, "direct", "approximate"), pars)
   psd <- prior_sd(priors)[match(pars, priors$variable)]
   res$summary$contraction <- ifelse(is.finite(psd), 1 - res$summary$sd^2 / psd^2, NA_real_)
   res$summary <- res$summary[, c("variable", "mean", "sd", "contraction",
@@ -251,19 +273,80 @@ conflict_z <- function(s) {
   ifelse(denom > 0, s$prior_mean_sens / denom, NA_real_)
 }
 
+# Box's (1980) z-score (m0 - b) / sqrt(s0^2 + se^2) for coefficients with a
+# normal prior, with b and se from maximum likelihood. Unlike conflict_z(), it
+# does not depend on the shape of the posterior, in which a conflict can hide
+# as a larger residual SD. Returns NA for parameters it does not cover.
+direct_conflict_z <- function(fit, priors) {
+  out <- setNames(rep(NA_real_, nrow(priors)), priors$variable)
+  mle <- if (identical(fit$stan_function, "stan_glm")) mle_prior_scale(fit)
+  if (is.null(mle)) return(out)
+  use <- priors$dist == "normal" & priors$role != "aux" &
+    priors$lower == -Inf & priors$upper == Inf
+  v <- priors$variable[use]
+  out[v] <- (priors$location[use] - mle$est[v]) / sqrt(priors$scale[use]^2 + mle$se[v]^2)
+  out
+}
+
+# Maximum-likelihood estimates and standard errors of the coefficients for the
+# data of a stan_glm() fit, with the intercept at the predictor means. NULL
+# when there is no usable maximum-likelihood fit. Weights multiply the
+# log-likelihood in rstanarm, so they count as numbers of observations.
+mle_prior_scale <- function(fit) {
+  family <- stats::family(fit)
+  if (family$family == "neg_binomial_2") return(NULL)
+  X <- rstanarm::get_x(fit)
+  X <- X[, setdiff(colnames(X), fit$dropped_cols), drop = FALSE]
+  if ("(Intercept)" %in% colnames(X)) {
+    slopes <- colnames(X) != "(Intercept)"
+    X[, slopes] <- sweep(X[, slopes, drop = FALSE], 2L, colMeans(X[, slopes, drop = FALSE]))
+  }
+  y <- rstanarm::get_y(fit)
+  w <- if (length(fit$weights) > 0L) fit$weights else rep(1, nrow(X))
+  if (is.matrix(y)) {
+    trials <- rowSums(y)
+    w <- w * trials
+    y <- ifelse(trials > 0, y[, 1L] / trials, 0)
+  } else {
+    y <- if (family$family == "binomial") binary_to_01(y) else as.numeric(y)
+  }
+  offset <- if (length(fit$offset) > 0L) fit$offset
+  m <- tryCatch(suppressWarnings(stats::glm.fit(X, y, weights = w, offset = offset,
+                                                family = family)),
+                error = function(e) NULL)
+  if (is.null(m) || !m$converged || m$boundary || m$rank < ncol(X)) return(NULL)
+  widen <- 1
+  dispersion <- 1
+  if (family$family == "binomial") {
+    # Fitted probabilities of 0 or 1 indicate separation.
+    if (any(m$fitted.values < 1e-8 | m$fitted.values > 1 - 1e-8)) return(NULL)
+  } else if (family$family != "poisson") {
+    df <- sum(w) - ncol(X)
+    if (df <= 0) return(NULL)
+    dispersion <- sum(m$weights * m$residuals^2) / df
+    widen <- stats::qt(0.975, df) / stats::qnorm(0.975)
+  }
+  # Full rank, so the columns have not been pivoted.
+  se <- sqrt(dispersion * diag(chol2inv(m$qr$qr[seq_len(ncol(X)), , drop = FALSE])))
+  list(est = m$coefficients, se = setNames(se * widen, colnames(X)))
+}
+
 # The likelihood's informativeness is measured by |lik_sd_sens| (half the
 # data's share of posterior precision in a normal model). Its mean
 # sensitivity is not used: jointly tempering prior and likelihood leaves the
 # mean of a symmetric posterior unchanged, so lik_mean_sens = -prior_mean_sens
 # there and carries no separate information.
-diagnose_sensitivity <- function(s, threshold, z_threshold = 2) {
+# `direct`: is conflict_z the direct z-score? It is valid however little the
+# likelihood contributes, so it is checked first; the approximation is not
+# trusted when the likelihood is weak.
+diagnose_sensitivity <- function(s, threshold, z_threshold = 2, direct = FALSE) {
   influence <- pmax(abs(s$prior_mean_sens), abs(s$prior_sd_sens))
   lik <- abs(s$lik_sd_sens)
   z <- abs(s$conflict_z)
+  conflict <- !is.na(z) & z >= z_threshold & (direct | lik >= threshold)
   ifelse(is.na(influence) | influence < threshold, "-",
-         ifelse(lik < threshold, "weak likelihood",
-                ifelse(!is.na(z) & z >= z_threshold, "prior-data conflict",
-                       "informative prior")))
+         ifelse(conflict, "prior-data conflict",
+                ifelse(lik < threshold, "weak likelihood", "informative prior")))
 }
 
 #' @export
@@ -282,6 +365,13 @@ print.bmb_prior_sensitivity <- function(x, digits = 3, ...) {
     cat("\nFlagged parameters:\n")
     for (i in which(flagged)) {
       cat(sprintf("  %-20s %s\n", x$summary$variable[i], x$summary$diagnosis[i]))
+    }
+    unsure <- x$summary$variable[x$summary$diagnosis == "informative prior" &
+                                   x$conflict_method == "approximate"]
+    if (length(unsure) > 0L) {
+      cat(sprintf(paste0("conflict_z is approximate for %s and can miss a conflict in small samples;\n",
+                         "compare prior and posterior with plot_prior_posterior().\n"),
+                  paste(unsure, collapse = ", ")))
     }
   } else {
     cat("\nNo parameter is sensitive to the prior at this threshold.\n")

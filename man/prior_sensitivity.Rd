@@ -37,7 +37,8 @@ all). Use this to isolate one prior, e.g. \code{scale_priors = "sigma"}.}
 An object of class \code{bmb_prior_sensitivity} with elements
 \code{summary} (one row per parameter), \code{perturbation} (one row per
 component, alpha and parameter, with Pareto \eqn{\hat{k}}), \code{priors}
-(the priors used, after autoscaling), and settings. Has \code{print()} and
+(the priors used, after autoscaling), \code{conflict_method} (for each
+parameter, \code{"direct"} or \code{"approximate"}; see Details), and settings. Has \code{print()} and
 \code{plot()} methods.
 }
 \description{
@@ -63,11 +64,25 @@ In a conjugate normal model with prior \eqn{N(m_0, s_0^2)} and likelihood
 \eqn{N(\bar y, s^2)}, \code{-2 * prior_sd_sens} is the share of posterior
 precision contributed by the prior, \code{-2 * lik_sd_sens} the share
 contributed by the data, and
-\code{conflict_z = prior_mean_sens / (2 * sqrt(prior_sd_sens * lik_sd_sens))}
-equals \eqn{(m_0 - \bar y)/\sqrt{s_0^2 + s^2}}, the classic prior
-predictive check of prior-data conflict (Box, 1980). Outside that model
-these are approximations. See the "Prior sensitivity" article on the
-package website for the derivations.
+\code{prior_mean_sens / (2 * sqrt(prior_sd_sens * lik_sd_sens))} equals
+\eqn{(m_0 - \bar y)/\sqrt{s_0^2 + s^2}}, the classic prior predictive check
+of prior-data conflict (Box, 1980). Outside that model these are
+approximations. See the "Prior sensitivity" article on the package website
+for the derivations.
+
+\strong{Prior-data conflict.} \code{conflict_z} is the z-score of Box (1980). For
+\code{\link[rstanarm:stan_glm]{rstanarm::stan_glm()}} coefficients with a normal prior that is
+power-scaled, it is computed directly: \eqn{\bar y} and \eqn{s} are the
+maximum-likelihood estimate and its standard error, which do not involve the
+prior. (When the dispersion is estimated, the standard error is widened by
+the ratio of the 97.5\% quantiles of the t and normal distributions.) In all
+other cases it is the approximation above, computed from the
+sensitivities: other prior types, auxiliary parameters, multilevel and
+negative binomial models, intercepts with links that restrict the linear
+predictor, and models without a usable maximum-likelihood fit (e.g.
+separation in a logistic model). The approximation can miss a conflict in
+small samples, where the residual SD can grow to absorb it. The element
+\code{conflict_method} says which was used for each parameter.
 
 \strong{Diagnosis} (per parameter). The prior's \emph{influence} is
 \verb{max(|prior_mean_sens|, |prior_sd_sens|)}: a prior matters if it moves the
@@ -78,12 +93,13 @@ mean unchanged, so \code{lik_mean_sens = -prior_mean_sens}.)
 \itemize{
 \item \code{"-"}: the prior's influence is below \code{threshold}; the likelihood
 dominates.
+\item \code{"prior-data conflict"}: prior influential and
+\verb{|conflict_z| >= z_threshold}; prior and data disagree. If \code{conflict_z} is
+the approximation, the likelihood must also be informative.
 \item \code{"weak likelihood"}: the prior is influential and the likelihood is
 not informative; the data say little about this parameter.
-\item \code{"prior-data conflict"}: prior influential, likelihood informative, and
-\verb{|conflict_z| >= z_threshold}; prior and data disagree.
-\item \code{"informative prior"}: prior influential and likelihood informative,
-but they agree; fine if the prior is justified.
+\item \code{"informative prior"}: prior influential and likelihood informative, with
+no conflict detected; fine if the prior is justified.
 }
 
 This refines the diagnosis of Kallioinen et al. (2023), which flags

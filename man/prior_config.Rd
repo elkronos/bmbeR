@@ -43,6 +43,6 @@ impossible. Use location 0 for the usual half-distributions.
 \examples{
 prior_config(
   intercept = prior_spec("normal", location = 80, scale = 20),
-  slope     = prior_spec("normal", location = 0, scale = c(1, 10))
+  slope     = prior_spec("normal", location = 0, scale = c(mom_iq = 1, mom_hs = 10))
 )
 }

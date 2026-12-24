@@ -13,7 +13,8 @@ build_stanarm_priors(
 \arguments{
 \item{intercept_config, slope_config, aux_config}{Priors for the intercept,
 the coefficients and the auxiliary parameter, in any format accepted by
-\code{\link[=prior_config]{prior_config()}}.}
+\code{\link[=prior_config]{prior_config()}}. Values named by coefficient are not accepted here,
+because they can only be matched when the model is known.}
 }
 \value{
 A named list suitable for \code{do.call(rstanarm::stan_glm, ...)}.

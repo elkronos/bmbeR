@@ -1,3 +1,19 @@
+# bmbeR 2.1.2
+
+## Wrong results
+
+* `prior_sensitivity()` often labelled a conflicting prior as `"informative
+  prior"` in small samples, because the residual SD grew to absorb the
+  conflict. `conflict_z` is now computed directly from the maximum-likelihood
+  estimate for `stan_glm()` coefficients with normal priors. Other parameters
+  keep the approximation; the new element `conflict_method` says which was
+  used, and `print()` notes when a missed conflict is possible.
+* Names on slope priors were ignored, so `scale = c(mom_hs = 10, mom_iq = 1)`
+  could give each coefficient the other's scale. Named `location`, `scale` and
+  `df` values are now matched to the model's coefficients. Unknown or missing
+  names are an error, which can affect code that passed vectors with unrelated
+  names; use `unname()` there.
+
 # bmbeR 2.1.1
 
 Fixes from a third review, which started from the list of all earlier bugs and
