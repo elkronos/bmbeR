@@ -30,9 +30,10 @@
 #'
 #' **Data-informed priors.** The intercept prior from
 #' [empirical_bayes_priors()] is placed on the intercept at the predictor
-#' means. When `data` has different predictor means from the data the priors
+#' means. When the fitted rows have different predictor means from the data the priors
 #' were derived from (always the case for power priors), the intercept prior
-#' is re-expressed at the means of `data` before fitting.
+#' is re-expressed at the means of the fitted rows before fitting. An intercept
+#' prior that you set yourself is never changed.
 #'
 #' **Random numbers.** The `seed` is passed to Stan. The default is fixed, so
 #' repeated calls give identical chains unless you change it. R's own random
@@ -112,8 +113,10 @@ fit_glm_with_priors <- function(data, formula, family, prior_config, chains,
   if (!is.list(convergence_args)) {
     stop("`convergence_args` must be a list.", call. = FALSE)
   }
-  check_response_family(get_response(formula, data), family)
-  cfg <- prepare_prior_config(as_prior_config(prior_config), formula, data)
+  design <- model_design(formula, data, dots, env)
+  check_response_family(design$y, family)
+  check_proportion_counts(design$y, design$weights, family)
+  cfg <- prepare_prior_config(as_prior_config(prior_config), formula, data, design)
 
   fit <- run_stan_glm(data, formula, family, cfg, chains = chains, iter = iter,
                       seed = seed, dots = dots, data_expr = data_expr, env = env)
@@ -161,16 +164,17 @@ run_stan_glm <- function(data, formula, family, cfg, chains, iter, seed,
 
 # Checks that a prior configuration fits the model's coefficients and, for
 # data-informed priors, re-expresses the intercept prior at the predictor
-# means of `data` (rstanarm places the intercept prior there).
-prepare_prior_config <- function(cfg, formula, data) {
-  check_prior_terms(cfg, formula, data)
-  recentre_intercept_prior(cfg, formula, data)
+# means of the rows being fitted (rstanarm places the intercept prior there).
+prepare_prior_config <- function(cfg, formula, data,
+                                 design = model_design(formula, data)) {
+  check_prior_terms(cfg, formula, data, design)
+  recentre_intercept_prior(cfg, design$X)
 }
 
-recentre_intercept_prior <- function(cfg, formula, data) {
+recentre_intercept_prior <- function(cfg, X) {
   basis <- attr(cfg, "intercept_basis")
-  if (is.null(basis) || is.null(cfg$intercept)) return(cfg)
-  X <- model.matrix(formula, model.frame(formula, data, na.action = na.omit))
+  # An intercept prior that the user has replaced is left alone.
+  if (is.null(basis) || !identical(cfg$intercept, basis$prior)) return(cfg)
   slopes <- setdiff(colnames(X), "(Intercept)")
   xbar <- colMeans(X[, slopes, drop = FALSE])
   if (isTRUE(all.equal(unname(xbar), unname(basis$xbar)))) return(cfg)
@@ -181,16 +185,21 @@ recentre_intercept_prior <- function(cfg, formula, data) {
   old <- cfg$intercept
   cfg$intercept <- prior_spec(old$type, location = loc, scale = scale,
                               df = old$df %||% 3)
+  # Keep the basis in step so that the result can be re-expressed again.
+  basis$xbar <- xbar
+  basis$prior <- cfg$intercept
+  attr(cfg, "intercept_basis") <- basis
   cfg
 }
 
 # Make sure vector priors match the coefficients of the model that will be
 # fitted (vector priors are positional), and that priors derived by
 # empirical_bayes_priors() were derived for the same coefficients.
-check_prior_terms <- function(cfg, formula, data) {
+check_prior_terms <- function(cfg, formula, data,
+                              design = model_design(formula, data)) {
   terms_prior <- attr(cfg, "terms")
   slope <- cfg$slope
-  mm_names <- colnames(model.matrix(formula, model.frame(formula, data, na.action = na.omit)))
+  mm_names <- colnames(design$X)
   k <- length(setdiff(mm_names, "(Intercept)"))
   if (!is.null(terms_prior) && !identical(terms_prior, mm_names)) {
     stop(sprintf(paste0("The priors were derived for coefficients [%s] but the model has [%s]. ",

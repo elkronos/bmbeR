@@ -1,3 +1,6 @@
+# The required check: Linux only. macOS and Windows run in
+# R-CMD-check-other-os.yaml, so that a slow or unavailable machine there cannot
+# hold up or fail this workflow.
 # Adapted from https://github.com/r-lib/actions/tree/v2/examples
 on:
   push:
@@ -9,9 +12,16 @@ name: R-CMD-check
 
 permissions: read-all
 
+# A new push to a pull request replaces the run in progress; runs on main are
+# never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   R-CMD-check:
     runs-on: ${{ matrix.config.os }}
+    timeout-minutes: 45
 
     name: ${{ matrix.config.os }} (${{ matrix.config.r }})
 
@@ -21,8 +31,6 @@ jobs:
         config:
           - {os: ubuntu-latest,  r: 'release'}
           - {os: ubuntu-latest,  r: 'oldrel-1'}
-          - {os: macos-latest,   r: 'release'}
-          - {os: windows-latest, r: 'release'}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -35,12 +43,7 @@ jobs:
 
       # qpdf is used by R CMD check --as-cran to check PDF sizes.
       - name: Install qpdf (Linux)
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y qpdf
-
-      - name: Install qpdf (macOS)
-        if: runner.os == 'macOS'
-        run: brew install qpdf
 
       - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
         with:

@@ -106,7 +106,9 @@ prior. It is \code{NA} when the prior variance is infinite (flat, Cauchy,
 Student-t with \code{df <= 2}).
 
 The intercept is analysed at the predictor means, which is the parameter
-rstanarm places its prior on. Supported: models from
+rstanarm places its prior on. For links that restrict the linear predictor
+(see \code{\link[=prior_config]{prior_config()}}), the intercept row describes the smallest or largest
+linear predictor instead, because the prior is placed there. Supported: models from
 \code{\link[rstanarm:stan_glm]{rstanarm::stan_glm()}} and \code{\link[rstanarm:stan_glmer]{rstanarm::stan_glmer()}} with normal,
 Student-t, Cauchy, Laplace, flat or exponential priors, fitted without
 \code{QR = TRUE}.

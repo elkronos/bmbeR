@@ -62,7 +62,9 @@ Supply the results of steps that require extra work, such as
 complete the checklist.
 
 Posterior predictive p-values use the mean, SD, minimum and maximum of the
-outcome. For binary outcomes they use the mean and, with at least 20
+outcome. They are mid-p-values, \eqn{P(T_{rep} > T) + P(T_{rep} = T)/2}, so
+that ties in discrete data (e.g. a minimum of zero in almost every simulated
+data set of counts) are not mistaken for misfit. For binary outcomes they use the mean and, with at least 20
 observations, a binned calibration statistic, because any model with an
 intercept reproduces the mean. The calibration statistic groups
 observations by fitted probability and sums the squared standardised
@@ -73,6 +75,9 @@ indicate misfit.
 Held-out performance is marked \code{check} when the coverage of the predictive
 intervals differs from their nominal level (\code{prob} in
 \code{\link[=evaluate_model_performance]{evaluate_model_performance()}}) by more than two binomial standard errors.
+For discrete outcomes only low coverage is marked, because intervals that
+end at whole numbers cover more than their nominal level even when the
+model is right.
 
 Use \code{format(report, type = "markdown")} (or knit the object in R Markdown
 or Quarto) for a Markdown version of the checklist.

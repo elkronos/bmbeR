@@ -130,6 +130,61 @@ focuses on what the ecosystem lacks for rstanarm users:
 | Current convergence diagnostics in one object | `posterior`, `rstan` (separate calls) | `check_convergence()` |
 | Reporting checklist | BARG (a paper) | `workflow_report()` assembles and audits each item |
 
+## Third review (version 2.1.1)
+
+This review collected every bug recorded in the commit history, grouped the
+bugs by cause, and searched the code for other instances of each cause.
+
+### Known bugs from the commit history
+
+| Cause | Known instances | Commit |
+|---|---|---|
+| A. The prior is placed on a different parameter than assumed | Uncentred intercept (H5); power prior at the historical means | `42ae05f`, `571c94e` |
+| B. bmbeR sees other rows or columns than rstanarm | `y ~ .`; `weights = w`; missing values in unused columns (M7) | `42ae05f`, `571c94e` |
+| C. Wrong scale or units | Log-odds as probabilities (H6); `lm()` for GLMs (H4); rows instead of trials; unscaled default prior (H2) | `42ae05f`, `571c94e` |
+| D. New data scored with incomplete information | Offsets ignored | `571c94e` |
+| E. Prior translated incorrectly | Non-central t (H1); default arguments of rstanarm priors; legacy exponential `scale` | `42ae05f`, `571c94e` |
+| F. The report claims more than the evidence supports | Coverage always "ok"; defaults not recognised; binary calibration | `571c94e` |
+| G. Randomness not controlled | Session random stream changed; global seed set (C4) | `42ae05f`, `571c94e` |
+| H. A diagnostic stops the workflow | Failed convergence discarded the fit (M2); one failed configuration stopped the analysis; constant draws | `42ae05f`, `571c94e` |
+| I. Dependence on another package's internals | Functions rstan does not export (C1); `loo_compare()` output format | `42ae05f`, `629f77e` |
+| J. Numerical edge cases | Exact no-reweighting case; unstable log-mean-exp | `42ae05f`, `629f77e` |
+
+### New findings
+
+Each was reproduced on 2.1.0 before it was fixed, and has a regression test in
+`tests/testthat/test-third-review.R` that fails on 2.1.0.
+
+| # | Cause | Finding | Evidence on 2.1.0 | Resolution |
+|---|---|---|---|---|
+| T1 | A | For links that restrict the linear predictor (`Gamma()` by default), the intercept prior acts on the extreme linear predictor, not on the centred intercept | Shift of a Gamma shape parameter under a power-scaled prior: -0.130 predicted, -0.181 on refitting | Priors rebuilt on the right parameter, truncated (-0.183) |
+| T2 | A, I | For the same links, rstanarm's `prior_PD = TRUE` draws omit the intercept adjustment | About half of the draws had an impossible linear predictor | `prior_predictive_check()` rejects these links |
+| T3 | A, B | `subset` ignored when re-expressing the intercept prior | Location 6.07 instead of 7.21 | One function, `model_design()`, builds the design as `stan_glm()` does |
+| T4 | A | A user's own intercept prior was replaced by the derived one | `normal(0, 1)` became `normal(6.04, 1.12)` | Only the derived prior is re-expressed |
+| T5 | B | Unused factor levels, `contrasts`, `subset` and empty cells broke the checks before fitting | Valid models rejected | `model_design()` |
+| T6 | B | `y ~ .` with weights used the weights as a predictor | "not estimable: .bmb_weights" | `.` is expanded first |
+| T7 | C | Proportion responses: counts compared with proportions, or an error | Simulated 0 to 10 against observed 0 to 0.7 | The response is used as rstanarm fitted it |
+| T8 | D | Training weights multiplied test densities | ELPD -225.6 instead of -182.6 | Weights are not applied to test data |
+| T9 | D | Data-dependent response transformations and factor levels were recomputed on the test data | Errors of up to one SD for `scale(y)` | Training transformation and levels |
+| T10 | D | `stan_glmer()` fits gave `NaN` metrics | RMSE `NaN` | Fixed-effects terms used for the response |
+| T11 | E | Location of the auxiliary prior dropped; wrong default scale for the auxiliary parameter | `normal(3, 0.5)` rebuilt as `normal(0, 0.5)`; scale 2.5 instead of 1 | Both follow rstanarm |
+| T12 | F | Ties made correct count models look misfitting | p = 1.00 for a minimum of 0 | Mid-p-values |
+| T13 | F | Over-coverage of discrete intervals marked as an error; user priors reported as defaults | `normal(50, 2.5)` called a default | One-sided check; priors read from the model call |
+| T14 | G | K-fold folds differed between configurations; subsampled draws ignored `seed` | Two identical configurations: -192.7 and -184.5 | Folds and draws set by `seed` |
+| T15 | H | `workflow_report()` failed for weighted models | rstanarm's LOO error | LOO reported as missing |
+| T16 | C, I | `log_lik()` leaves out equal weights other than 1 | Likelihood sensitivity too small by that factor | Weights restored |
+| T17 | J | AUC overflow; `NaN` for zero densities | `NA` with 50,000 per class | Double arithmetic; `-Inf` |
+| T18 | F | Draws from `prior_PD = TRUE` fits analysed as a posterior | Diagnosed "informative prior" | Rejected |
+
+### Independent checks
+
+Besides the regression tests, these quantities were compared with separate
+calculations: ELPD for negative binomial (with offset), Gamma and binomial
+models against densities computed by hand; CRPS and AUC against their
+brute-force definitions; the empirical Bayes `tau` against a grid search on
+500 simulated problems; and rebuilt priors against draws from rstanarm's own
+Stan programs. All agreed.
+
 ## Remaining limitations
 
 These are deliberate scope limits or open questions, not known bugs:
@@ -145,6 +200,11 @@ These are deliberate scope limits or open questions, not known bugs:
 * **Normal-model interpretations.** The interpretations of the sensitivities
   and of `conflict_z` are exact for a normal posterior and approximate
   otherwise.
+* **Independent priors.** rstanarm's priors on the coefficients are
+  independent, so priors from `empirical_bayes_priors()` do not carry the
+  correlations between the estimates.
+* **Restricted links.** Prior predictive checks and data-informed intercept
+  priors are not available for them (see T1 and T2).
 * **Thresholds are heuristics.** The defaults (`threshold = 0.05`,
   `z_threshold = 2`, `shift_threshold = 0.5`) are adjustable.
 * **Empirical Bayes** uses the normal approximation to the GLM likelihood and

@@ -71,7 +71,9 @@
 #' Student-t with `df <= 2`).
 #'
 #' The intercept is analysed at the predictor means, which is the parameter
-#' rstanarm places its prior on. Supported: models from
+#' rstanarm places its prior on. For links that restrict the linear predictor
+#' (see [prior_config()]), the intercept row describes the smallest or largest
+#' linear predictor instead, because the prior is placed there. Supported: models from
 #' [rstanarm::stan_glm()] and [rstanarm::stan_glmer()] with normal,
 #' Student-t, Cauchy, Laplace, flat or exponential priors, fitted without
 #' `QR = TRUE`.
@@ -139,6 +141,7 @@
 prior_sensitivity <- function(fit, alpha = c(0.8, 1.25), threshold = 0.05,
                               z_threshold = 2, pars = NULL, scale_priors = NULL) {
   check_stanreg(fit, glm_only = TRUE)
+  check_has_posterior(fit)
   validate_numeric(alpha, "alpha", positive = TRUE, allow_vector = TRUE)
   validate_numeric(threshold, "threshold", positive = TRUE)
   validate_numeric(z_threshold, "z_threshold", positive = TRUE)
@@ -153,7 +156,7 @@ prior_sensitivity <- function(fit, alpha = c(0.8, 1.25), threshold = 0.05,
          call. = FALSE)
   }
   log_prior <- rowSums(ld[, scale_priors, drop = FALSE])
-  log_lik <- rowSums(rstanarm::log_lik(fit))
+  log_lik <- rowSums(posterior_log_lik(fit))
   pars <- pars %||% priors$variable
 
   res <- power_scaling_core(theta[, pars, drop = FALSE], log_prior, log_lik,
@@ -168,7 +171,8 @@ prior_sensitivity <- function(fit, alpha = c(0.8, 1.25), threshold = 0.05,
   flat_scaled <- priors$variable[priors$dist == "flat" & priors$variable %in% scale_priors]
   structure(c(res, list(priors = priors, scale_priors = scale_priors,
                         flat = flat_scaled,
-                        group_level = !identical(fit$stan_function, "stan_glm"))),
+                        intercept_label = if ("(Intercept)" %in% pars) intercept_label(stats::family(fit)),
+                        group_level = !fit$stan_function %in% c("stan_glm", "stan_glm.nb"))),
             class = "bmb_prior_sensitivity")
 }
 
@@ -290,7 +294,10 @@ print.bmb_prior_sensitivity <- function(x, digits = 3, ...) {
     cat(sprintf("\nNote: flat priors on %s do not change under power-scaling.\n",
                 paste(x$flat, collapse = ", ")))
   }
-  cat("Intercept diagnostics refer to the intercept at the predictor means.\n")
+  if (!is.null(x$intercept_label)) {
+    cat(sprintf("(Intercept) row: %s, the parameter its prior is placed on.\n",
+                sub("(Intercept) at", "intercept at the", x$intercept_label, fixed = TRUE)))
+  }
   if (isTRUE(x$group_level)) {
     cat("Group-level (decov) priors are held fixed; only population-level priors are power-scaled.\n")
   }
@@ -389,7 +396,8 @@ plot.bmb_prior_sensitivity <- function(x, ...) {
 #'   Pareto \eqn{\hat{k}}) or `"none"` (compare posteriors only). rstanarm
 #'   supports neither LOO nor K-fold for models fitted with `weights`, so
 #'   weighted models need `cv = "none"`.
-#' @param K Number of folds when `cv = "kfold"`.
+#' @param K Number of folds when `cv = "kfold"`. `seed` determines the folds,
+#'   which are the same for every configuration.
 #' @param parallel Fit the configurations in parallel with
 #'   [future.apply::future_lapply()]? Choose the backend with
 #'   `future::plan()`, e.g. `future::plan("multisession", workers = 4)`.
@@ -455,7 +463,12 @@ sensitivity_analysis <- function(data, formula, prior_configurations,
   if (parallel && !requireNamespace("future.apply", quietly = TRUE)) {
     stop("`parallel = TRUE` needs the future.apply package.", call. = FALSE)
   }
-  if (cv == "kfold") validate_positive_integer(K, "K")
+  if (cv == "kfold") {
+    validate_positive_integer(K, "K")
+    if (K < 2L) stop("`K` must be at least 2.", call. = FALSE)
+  }
+  validate_numeric(shift_threshold, "shift_threshold", positive = TRUE)
+  validate_seed(seed)
   if (cv != "none" && !is.null(dots$weights)) {
     stop("rstanarm supports neither LOO nor K-fold cross-validation for models fitted ",
          "with `weights`; use cv = \"none\" to compare the posteriors only.", call. = FALSE)
@@ -466,13 +479,15 @@ sensitivity_analysis <- function(data, formula, prior_configurations,
   configs <- normalize_configurations(prior_configurations)
   labels <- names(configs)
   ref <- if (is.character(reference)) match(reference, labels) else
-    if (is.numeric(reference) && reference == round(reference)) as.integer(reference) else NA_integer_
+    if (is.numeric(reference) && length(reference) == 1L && !is.na(reference) &&
+        reference == round(reference)) as.integer(reference) else NA_integer_
   if (length(ref) != 1L || is.na(ref) || ref < 1L || ref > length(configs)) {
     stop("`reference` must name or index one of the prior configurations.", call. = FALSE)
   }
   # Validate every configuration before spending time on any fit.
+  design <- model_design(formula, data, dots, env)
   for (i in seq_along(configs)) {
-    tryCatch(prepare_prior_config(configs[[i]], formula, data), error = function(e) {
+    tryCatch(prepare_prior_config(configs[[i]], formula, data, design), error = function(e) {
       stop(sprintf("Prior configuration '%s': %s", labels[i], conditionMessage(e)), call. = FALSE)
     })
   }
@@ -492,7 +507,8 @@ sensitivity_analysis <- function(data, formula, prior_configurations,
       cv_obj <- if (cv == "none") {
         NULL
       } else if (cv == "kfold") {
-        preserve_seed(suppressMessages(loo::kfold(fit, K = K)))
+        # The same folds for every configuration, so that differences are paired.
+        withr::with_seed(seed, suppressMessages(loo::kfold(fit, K = K)))
       } else if (is.null(k_threshold)) {
         suppressWarnings(loo::loo(fit))
       } else {

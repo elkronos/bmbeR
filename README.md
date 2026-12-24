@@ -109,7 +109,7 @@ hand:
 * [Convergence diagnostics](https://elkronos.github.io/bmbeR/articles/convergence.html): what each check means and what failure looks like
 * [Prior sensitivity](https://elkronos.github.io/bmbeR/articles/prior-sensitivity.html): theory and practice of power-scaling
 * [Predictive evaluation](https://elkronos.github.io/bmbeR/articles/predictive-evaluation.html): proper scoring rules and calibration
-* [Design review](https://github.com/elkronos/bmbeR/blob/main/REVIEW.md): the adversarial review of version 1.01 that led to 2.0.0
+* [Design review](https://github.com/elkronos/bmbeR/blob/main/REVIEW.md): the adversarial reviews of the package and the catalogue of known bugs
 
 ## Scope
 
@@ -118,7 +118,8 @@ bmbeR supports generalised linear models fitted with `rstanarm::stan_glm()`
 families). For multilevel models fitted with `rstanarm::stan_glmer()`, the
 prior tools (`prior_table()`, `prior_sensitivity()`, `plot_prior_posterior()`,
 `as_priorsense_draws()` and `workflow_report()`) cover the population-level
-priors and hold the group-level covariance prior fixed. brms is out of
+priors and hold the group-level covariance prior fixed, and
+`evaluate_model_performance()` scores held-out data. brms is out of
 scope. The
 [design review](https://github.com/elkronos/bmbeR/blob/main/REVIEW.md#remaining-limitations)
 lists known limitations.

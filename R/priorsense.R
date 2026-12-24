@@ -11,7 +11,8 @@
 #'
 #' The draws contain:
 #' * every model parameter, with `(Intercept)` evaluated at the predictor
-#'   means (the parameter rstanarm places its prior on);
+#'   means (the parameter rstanarm places its prior on; see
+#'   [prior_sensitivity()] for links that restrict the linear predictor);
 #' * `lprior[1]`, ..., `lprior[p]`: the log density of each population-level
 #'   prior, in the row order of [prior_table()], so that priorsense's
 #'   `prior_selection` argument can pick individual priors;
@@ -41,6 +42,7 @@
 #' @export
 as_priorsense_draws <- function(fit) {
   priors <- resolve_priors(fit)
+  check_has_posterior(fit)
   arr <- as.array(fit)
   d <- dim(arr)
   # Chain by chain, the same order as as.matrix(fit) and log_lik(fit).
@@ -48,7 +50,7 @@ as_priorsense_draws <- function(fit) {
   theta <- prior_scale_draws(fit, priors, draws = draws, keep_all = TRUE)
   lprior <- prior_log_density(theta[, priors$variable, drop = FALSE], priors)
   colnames(lprior) <- sprintf("lprior[%d]", seq_len(ncol(lprior)))
-  ll <- rstanarm::log_lik(fit)
+  ll <- posterior_log_lik(fit)
   colnames(ll) <- sprintf("log_lik[%d]", seq_len(ncol(ll)))
   vals <- cbind(theta, lprior, ll)
   out <- array(vals, c(d[1L], d[2L], ncol(vals)),

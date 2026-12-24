@@ -25,7 +25,7 @@ distribution (Gneiting & Raftery, 2007).
 | `ELPD` | all | higher | log predictive density on the test set; the out-of-sample analogue of `elpd_loo` |
 | `CRPS` | continuous / count | lower | in the units of the outcome; reduces to absolute error for a point forecast |
 | `Brier` | binary | lower | mean squared error of predicted probabilities |
-| `Coverage` | continuous / count | ≈ `prob` | calibration of the predictive intervals |
+| `Coverage` | continuous / count | ≈ `prob` (usually above it for counts) | calibration of the predictive intervals |
 | `AUC` | binary | higher | discrimination only (not a proper score) |
 | `RMSE`, `MAE`, `Accuracy`, `Precision`, `Recall`, `F1_Score` | | | familiar point-prediction metrics |
 

@@ -27,6 +27,18 @@ The intercept prior applies to the intercept \emph{after centring the
 predictors} (i.e. the expected outcome, on the link scale, at the
 predictor means). This is how rstanarm parameterises the model; you do not
 need to centre the predictors yourself.
+
+Links that restrict the linear predictor are an exception: the inverse,
+identity, \code{1/mu^2} and square-root links of the Gamma, inverse-Gaussian,
+Poisson and negative binomial families, and the log link of the binomial
+family. There rstanarm places the intercept prior, truncated to the allowed
+range, on the smallest (binomial: largest) value of the linear predictor
+over the observations. The log link avoids this for positive outcomes and
+counts.
+
+A normal, Student-t or Cauchy prior on the auxiliary parameter is truncated
+below at its location, so with a location above zero smaller values are
+impossible. Use location 0 for the usual half-distributions.
 }
 \examples{
 prior_config(

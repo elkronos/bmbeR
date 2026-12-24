@@ -8,14 +8,15 @@ prior_table(fit)
 }
 \arguments{
 \item{fit}{A \code{stanreg} object from \code{\link[rstanarm:stan_glm]{rstanarm::stan_glm()}},
-\code{\link[rstanarm:stan_glmer]{rstanarm::stan_glmer()}} or \code{\link[=fit_model_with_prior]{fit_model_with_prior()}}, fitted without
-\code{QR = TRUE}.}
+\code{\link[rstanarm:stan_glm]{rstanarm::stan_glm.nb()}}, \code{\link[rstanarm:stan_glmer]{rstanarm::stan_glmer()}} or
+\code{\link[=fit_model_with_prior]{fit_model_with_prior()}}, fitted without \code{QR = TRUE}.}
 }
 \value{
 A data frame with one row per parameter and columns \code{variable},
 \code{role} (\code{"intercept"}, \code{"slope"} or \code{"aux"}), \code{dist}, \code{location},
-\code{scale}, \code{df}, \code{prior_sd} (the prior standard deviation, \code{Inf} when it
-does not exist) and \code{prior} (a readable description).
+\code{scale}, \code{df}, \code{lower} and \code{upper} (the bounds of the prior), \code{prior_sd}
+(the prior standard deviation, \code{Inf} when it does not exist and \code{NA} for
+a truncated intercept prior) and \code{prior} (a readable description).
 }
 \description{
 Returns the prior that rstanarm placed on each parameter of a
@@ -28,9 +29,10 @@ returns it as a data frame.
 }
 \details{
 The intercept row describes the prior on the intercept at the predictor
-means, which is the parameter rstanarm places its prior on. Auxiliary
-parameters (e.g. \code{sigma}) have half-distributions on the positive real
-line, except for the exponential.
+means, which is the parameter rstanarm places its prior on (for links that
+restrict the linear predictor, the extreme linear predictor; see
+\code{\link[=prior_config]{prior_config()}}). Auxiliary parameters (e.g. \code{sigma}) have distributions
+truncated below at their location, except for the exponential.
 }
 \examples{
 \donttest{

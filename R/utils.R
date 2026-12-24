@@ -168,11 +168,26 @@ normalize_family <- function(family, env = parent.frame(2)) {
   family
 }
 
-# The response exactly as the model sees it (handles transformations such as
-# log(y) and two-column binomial responses such as cbind(successes, failures)).
-get_response <- function(formula, data) {
-  mf <- model.frame(formula, data = data, na.action = na.omit)
-  model.response(mf)
+# The model frame, response and design matrix that stan_glm() will build for
+# these arguments: rows removed by `subset` or missing values are gone, unused
+# factor levels are dropped, `contrasts` are honoured and columns without
+# variation (empty interaction cells) are removed. `dots` comes from
+# capture_dots(); every check made before fitting must use this, so that bmbeR
+# and rstanarm never disagree about the data being fitted.
+model_design <- function(formula, data, dots = list(), env = parent.frame()) {
+  masked <- dots[intersect(names(dots), nse_args)]
+  if (is.null(masked$na.action)) masked$na.action <- quote(stats::na.omit)
+  cl <- as.call(c(list(quote(stats::model.frame), formula = formula, data = data,
+                       drop.unused.levels = TRUE), masked))
+  mf <- eval(cl, env)
+  if (nrow(mf) == 0L) {
+    stop("No observations are left after removing missing values",
+         if (!is.null(masked$subset)) " and applying `subset`", ".", call. = FALSE)
+  }
+  X <- model.matrix(attr(mf, "terms"), mf, contrasts.arg = dots[["contrasts"]])
+  empty <- apply(X, 2L, function(v) length(v) > 1L && all(v == v[1L]) && v[1L] != 1)
+  list(y = model.response(mf), X = X[, !empty, drop = FALSE],
+       weights = stats::model.weights(mf))
 }
 
 check_response_family <- function(y, family) {
@@ -219,6 +234,22 @@ check_response_family <- function(y, family) {
   invisible(TRUE)
 }
 
+# stan_glm() turns proportions into counts with as.integer(y * weights), which
+# truncates: 0.29 * 100 is 28.999... in floating point and becomes 28.
+check_proportion_counts <- function(y, weights, family) {
+  if (family$family != "binomial" || is.null(weights) || !is.numeric(y) || is.matrix(y)) {
+    return(invisible(TRUE))
+  }
+  if (all(y %in% c(0, 1)) || any(weights != round(weights))) return(invisible(TRUE))
+  n_off <- sum(trunc(y * weights) != round(y * weights))
+  if (n_off > 0L) {
+    warning(sprintf(paste0("rstanarm truncates proportion * weights to an integer, which loses a success ",
+                           "in %d observation(s) here. Use cbind(successes, failures) as the response."),
+                    n_off), call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
 # Convert a binary response (0/1, logical, two-level factor) to 0/1 using the
 # same convention as glm(): the first factor level is failure.
 binary_to_01 <- function(y) {
@@ -239,7 +270,55 @@ is_binary_outcome <- function(y) {
 
 # Model-fitting functions whose priors bmbeR can rebuild: fixed effects,
 # intercept and auxiliary parameter (group-level priors are not rebuilt).
-prior_models <- c("stan_glm", "stan_glmer", "stan_lmer")
+prior_models <- c("stan_glm", "stan_glm.nb", "stan_glmer", "stan_lmer", "stan_glmer.nb")
+
+# Which parameter rstanarm places the intercept prior on. Usually it is the
+# intercept at the predictor means ("none"). For links that restrict the linear
+# predictor, it is the smallest ("min", must be positive) or largest ("max",
+# must be negative) value of the linear predictor over the observations, and
+# the prior is truncated accordingly.
+intercept_bound <- function(family) {
+  switch(family$family,
+    Gamma = , inverse.gaussian = , poisson = , neg_binomial_2 =
+      if (family$link == "log") "none" else "min",
+    binomial = if (family$link == "log") "max" else "none",
+    "none"
+  )
+}
+
+# Label for the intercept in output, naming the parameter the prior acts on.
+intercept_label <- function(family) {
+  switch(intercept_bound(family),
+    none = "(Intercept) at predictor means",
+    min = "smallest linear predictor",
+    max = "largest linear predictor"
+  )
+}
+
+# Was the model fitted with prior_PD = TRUE (draws from the prior only)?
+is_prior_only <- function(fit) {
+  arg <- fit$call$prior_PD
+  if (is.null(arg)) return(FALSE)
+  env <- environment(stats::formula(fit)) %||% globalenv()
+  isTRUE(tryCatch(eval(arg, env), error = function(e) FALSE))
+}
+
+check_has_posterior <- function(fit) {
+  if (is_prior_only(fit)) {
+    stop("`fit` was fitted with prior_PD = TRUE: its draws come from the prior, not the posterior.",
+         call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
+# Pointwise log-likelihood as it enters the posterior. rstanarm's log_lik()
+# leaves out weights that are all equal, even when they are not 1.
+posterior_log_lik <- function(fit) {
+  ll <- rstanarm::log_lik(fit)
+  w <- fit$weights
+  if (length(w) > 0L && all(w == w[1L])) ll <- ll * w[1L]
+  ll
+}
 
 check_stanreg <- function(fit, arg = "fit", glm_only = FALSE) {
   if (!inherits(fit, "stanreg")) {
@@ -298,7 +377,11 @@ draws_array <- function(model_fit, pars = NULL) {
 log_mean_exp_cols <- function(x) {
   x <- as.matrix(x)
   m <- apply(x, 2L, max)
-  m + log(colMeans(exp(sweep(x, 2L, m))))
+  # A column of -Inf (zero density under every draw) has mean density zero.
+  out <- rep(-Inf, ncol(x))
+  ok <- m > -Inf
+  out[ok] <- m[ok] + log(colMeans(exp(sweep(x[, ok, drop = FALSE], 2L, m[ok]))))
+  unname(out)
 }
 
 # Sample-size dependent Pareto-k threshold (Vehtari et al., 2024).

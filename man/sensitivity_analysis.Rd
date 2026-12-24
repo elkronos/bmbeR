@@ -61,7 +61,8 @@ Pareto \eqn{\hat{k}}) or \code{"none"} (compare posteriors only). rstanarm
 supports neither LOO nor K-fold for models fitted with \code{weights}, so
 weighted models need \code{cv = "none"}.}
 
-\item{K}{Number of folds when \code{cv = "kfold"}.}
+\item{K}{Number of folds when \code{cv = "kfold"}. \code{seed} determines the folds,
+which are the same for every configuration.}
 
 \item{parallel}{Fit the configurations in parallel with
 \code{\link[future.apply:future_lapply]{future.apply::future_lapply()}}? Choose the backend with
