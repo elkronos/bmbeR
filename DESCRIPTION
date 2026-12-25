@@ -1,6 +1,6 @@
 Package: bmbeR
 Title: Prior-Focused Bayesian Model Building and Evaluation for 'rstanarm'
-Version: 2.1.2
+Version: 2.2.0
 Authors@R: 
     person("elkronos", role = c("aut", "cre"),
            email = "jchase.msu@gmail.com")

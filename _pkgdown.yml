@@ -71,7 +71,8 @@ reference:
   - evaluate_model_performance
   - compare_performance
   - workflow_report
-- title: Simulate from distributions
+- title: Deprecated
+  desc: To be removed in bmbeR 3.0.0.
   contents:
   - prior_generators
   - original_distributions

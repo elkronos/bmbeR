@@ -53,6 +53,7 @@ fit <- fit_model_with_prior(train, kid_score ~ mom_iq + mom_hs, prior_config = p
 # 4. How much did the prior matter? (power-scaling; no refitting)
 prior_sensitivity(fit)
 plot_prior_posterior(fit)
+prior_sensitivity(fit, quantities = function(d) data.frame(iq_10 = 10 * d$mom_iq))  # or any contrast
 
 # 5. Score predictions with proper scoring rules
 perf <- evaluate_model_performance(fit, test)

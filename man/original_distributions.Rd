@@ -4,7 +4,7 @@
 \name{original_distributions}
 \alias{original_distributions}
 \alias{distributions}
-\title{Registry of prior generators}
+\title{Registry of prior generators (deprecated)}
 \format{
 A named list of functions.
 
@@ -16,6 +16,10 @@ original_distributions
 distributions
 }
 \description{
+These lists are deprecated and will be removed in bmbeR 3.0.0, together with
+the functions they contain.
+}
+\details{
 \code{original_distributions} is the built-in, named list of generator
 functions (see \link{prior_generators}). \code{distributions} is an alias kept for
 backwards compatibility. Both are constants: to extend the registry, create
