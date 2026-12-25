@@ -55,9 +55,12 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    # One deployment at a time. `queue: max` makes later ones wait; by default
+    # a waiting deployment is cancelled when another one arrives.
     concurrency:
       group: pages
       cancel-in-progress: false
+      queue: max
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
