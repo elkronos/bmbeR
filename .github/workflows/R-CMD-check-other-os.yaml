@@ -1,29 +1,24 @@
-# Informational checks on macOS and Windows. They run separately from the
-# required Linux check, and `continue-on-error` keeps a failed, timed-out or
-# unavailable machine from failing the workflow. Look at the individual jobs
-# for real platform problems.
+# Checks on macOS and Windows, started by hand, e.g. before a release:
+# Actions -> R-CMD-check-other-os -> Run workflow -> choose a branch other than
+# the default one.
+#
+# They do not run on pushes or pull requests. When GitHub has no free machine it
+# cancels the job and marks the whole run as failed, and no workflow setting
+# prevents that (`continue-on-error` only applies to jobs that started). On the
+# default branch the jobs are skipped, so they can never turn it red.
 # Adapted from https://github.com/r-lib/actions/tree/v2/examples
 on:
-  push:
-    branches: [main, master]
-  pull_request:
   workflow_dispatch:
 
 name: R-CMD-check-other-os
 
 permissions: read-all
 
-# A new push to a pull request replaces the run in progress; runs on main are
-# never cancelled.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
-
 jobs:
   R-CMD-check:
+    if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ${{ matrix.config.os }}
     timeout-minutes: 45
-    continue-on-error: true
 
     name: ${{ matrix.config.os }} (${{ matrix.config.r }})
 
